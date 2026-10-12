@@ -33,6 +33,10 @@ bun run test:electron
 
 `bun dev` starts the existing desktop development workflow with this extension selected. It accepts the desktop script's server options. `bun run build` delegates to desktop's normal prebuild/build with the extension selected. The host prebuild runs each project/script pair in the manifest's `builds` map in order (currently `plm-meeting` → `build:shared`) exactly once, including when invoked directly from `packages/desktop`. It rebuilds missing or stale shared output before compiling Electron. A failed step stops the build. Packaged assets and preloads are copied into desktop's `out` directory and included by the existing Electron packager; the source checkout is not needed at runtime.
 
+The package's `turbo.json` runs this build after the base desktop build. Both builds use the host's CLI staging
+directory and desktop output, so they must run sequentially. This wrapper does not use Turbo caching because its
+artifacts live in the sibling desktop package; it must rebuild the extension output after the base desktop task.
+
 To start development directly from `packages/desktop`:
 
 ```sh
