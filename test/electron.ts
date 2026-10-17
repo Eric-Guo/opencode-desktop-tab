@@ -1,28 +1,60 @@
 import { mkdtemp, mkdir, cp, rm, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import electron from "electron"
+import manifest from "../desktop-extension.json"
 
 const directory = await mkdtemp(join(tmpdir(), "desktop-tab-smoke-"))
 try {
   await symlink(new URL("../node_modules", import.meta.url).pathname, join(directory, "node_modules"))
-  await mkdir(join(directory, "desktop-tab"))
-  await cp(new URL("../src/renderer/tabbar.html", import.meta.url), join(directory, "desktop-tab/tabbar.html"))
-  for (const name of ["index", "tabbar", "external-tab"]) {
-    const build = await Bun.build({
-      entrypoints: [new URL(`../src/preload/${name}.ts`, import.meta.url).pathname],
-      target: "node",
-      format: "cjs",
-      external: ["electron"],
-    })
-    if (!build.success) throw new AggregateError(build.logs)
-    await Bun.write(join(directory, `${name}.cjs`), build.outputs[0]!)
-  }
+  await mkdir(join(directory, "renderer/desktop-tab"), { recursive: true })
+  await cp(new URL("../src/renderer/tabbar.html", import.meta.url), join(directory, "renderer/desktop-tab/tabbar.html"))
+  await cp(
+    new URL("../src/renderer/settings.html", import.meta.url),
+    join(directory, "renderer/desktop-tab/settings.html"),
+  )
+  // Keep the production multi-entry pipeline: independent Bun builds hide shared-chunk failures in sandboxed preloads.
+  const extensionRoot = fileURLToPath(new URL("../", import.meta.url))
+  await Bun.write(
+    join(directory, "extension/desktop-extension.json"),
+    JSON.stringify({
+      ...manifest,
+      main: join(extensionRoot, manifest.main),
+      renderer: join(extensionRoot, manifest.renderer),
+      preload: join(extensionRoot, manifest.preload),
+      preloads: Object.fromEntries(
+        Object.entries(manifest.preloads).map(([name, file]) => [name, join(extensionRoot, file)]),
+      ),
+      assets: {},
+      builds: {},
+    }),
+  )
+  const renderers = await Bun.spawn(
+    [process.execPath, join(extensionRoot, "../desktop/test/fixture/build-renderers.ts"), directory],
+    {
+      cwd: join(extensionRoot, "../desktop"),
+      env: { ...process.env, OPENCODE_DESKTOP_EXTENSION: join(directory, "extension") },
+      stdio: ["ignore", "inherit", "inherit"],
+    },
+  ).exited
+  if (renderers) throw new Error("Production renderer/preload build failed")
   const build = await Bun.build({
     entrypoints: [new URL("./electron-smoke.ts", import.meta.url).pathname],
     target: "node",
     format: "esm",
     external: ["electron", "jsonc-parser", "electron-context-menu"],
+    plugins: [
+      {
+        name: "fixture-playwright",
+        setup(build) {
+          build.onResolve({ filter: /^@playwright\/test$/ }, () => ({
+            path: pathToFileURL(Bun.resolveSync("@playwright/test", join(extensionRoot, "../app"))).href,
+            external: true,
+          }))
+        },
+      },
+    ],
   })
   if (!build.success) throw new AggregateError(build.logs)
   await Bun.write(join(directory, "smoke.mjs"), build.outputs[0]!)
@@ -32,6 +64,7 @@ try {
     {
       env: { ...process.env, DESKTOP_TAB_TEST_DIR: directory },
       stdio: ["ignore", "inherit", "inherit"],
+      timeout: 90000,
     },
   ).exited
 } finally {

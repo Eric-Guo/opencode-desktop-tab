@@ -16,12 +16,14 @@ import { loadSsoBearerApiKey, getCybrosCurrentUser, signInToThapeSso } from "./t
 import { createTabController } from "./tabs"
 import { configureEnvironment } from "./environment"
 import { localRendererOptions } from "./local-renderer"
+import { searchSettings } from "./settings"
 
 const clients = new Map<
   number,
   {
     contents: WebContents
-    role: "bar" | "renderer" | "site"
+    role: "bar" | "renderer" | "site" | "settings"
+    url?: string
     tab?: ExternalDesktopTab
     initialization?: DesktopTabInitialization
     request?: (action: string, value?: unknown) => void
@@ -52,6 +54,7 @@ const extension: DesktopExtension = {
     ...new Set(tabs.flatMap((tab) => (tab.type === "web" && tab.localServer ? [new URL(tab.url).origin] : []))),
   ],
   rendererData(contents) {
+    if (clients.get(contents.id)?.role === "settings") return {}
     return {
       ...clients.get(contents.id)?.initialization,
       ...(process.env.THAPE_SSO_BEARER_API_KEY ? { ssoJwtSecretKey: process.env.THAPE_SSO_BEARER_API_KEY } : {}),
@@ -65,6 +68,17 @@ const extension: DesktopExtension = {
   createWindow: createWindow,
   ipc(host) {
     return {
+      "desktop-tabs-settings": async (event, provider) => {
+        const client = requireClient(event, "settings")
+        if (provider === "opencode") return client.request?.("opencode")
+        if (provider === "close") return client.request?.("close")
+        if (provider !== undefined && typeof provider !== "string") throw new Error("Invalid search provider")
+        const connection = await host.connection()
+        requireClient(event, "settings")
+        const settings = await searchSettings(connection, app.getPath("home"), provider)
+        requireClient(event, "settings")
+        return settings
+      },
       "desktop-tabs-request": (event, action, value) => {
         const client = requireClient(event, "bar")
         if (typeof action !== "string") throw new Error("Invalid tab action")
@@ -120,6 +134,8 @@ function createWindow(host: DesktopWindowHost) {
   content.addChildView(primary)
   win.contentView.addChildView(content)
   configureContextMenu(primary)
+  let panel: WebContentsView | undefined
+  let settingsOpen = false
   const namespace = `opencode.desktop-tabs.${host.id.replace(/[^a-zA-Z0-9._-]/g, "-")}.dat`
   const controller = createTabController(tabs, {
     primary,
@@ -149,6 +165,8 @@ function createWindow(host: DesktopWindowHost) {
       if (!view.webContents.isDestroyed()) view.webContents.close({ waitForBeforeUnload: false })
     },
     changed(tab) {
+      settingsOpen = false
+      panel?.setVisible(false)
       content.setVisible(tab.id === "opencode")
       host.setControlColor(tab.systemControlColor)
       win.contentView.addChildView(bar)
@@ -161,10 +179,13 @@ function createWindow(host: DesktopWindowHost) {
   function sendState() {
     if (bar.webContents.isDestroyed()) return
     bar.webContents.send("desktop-tabs-state", {
-      active: controller.id(),
+      active: settingsOpen ? "sigma-settings" : controller.id(),
       tabs: tabs.map((tab) => ({ id: tab.id, title: tab.title, label: tab.label, skipDisplay: tab.skipDisplay })),
       ssoConfigured: Boolean(process.env.THAPE_SSO_BEARER_API_KEY?.trim()),
-      navigation: { canGoBack: navigation().canGoBack(), canGoForward: navigation().canGoForward() },
+      navigation: {
+        canGoBack: !settingsOpen && navigation().canGoBack(),
+        canGoForward: !settingsOpen && navigation().canGoForward(),
+      },
     })
   }
   function layout() {
@@ -173,16 +194,15 @@ function createWindow(host: DesktopWindowHost) {
     const width = Math.min(80, bounds.width)
     bar.setBounds({ x: 0, y: 0, width, height: bounds.height })
     content.setBounds({ x: width, y: 0, width: Math.max(0, bounds.width - width), height: bounds.height })
-    controller
-      .views()
-      .forEach((view) =>
-        view.setBounds({
-          x: view === primary ? 0 : width,
-          y: 0,
-          width: Math.max(0, bounds.width - width),
-          height: bounds.height,
-        }),
-      )
+    panel?.setBounds({ x: width, y: 0, width: Math.max(0, bounds.width - width), height: bounds.height })
+    controller.views().forEach((view) =>
+      view.setBounds({
+        x: view === primary ? 0 : width,
+        y: 0,
+        width: Math.max(0, bounds.width - width),
+        height: bounds.height,
+      }),
+    )
   }
   register(bar.webContents, {
     role: "bar",
@@ -191,7 +211,48 @@ function createWindow(host: DesktopWindowHost) {
       if (action === "select" && typeof value === "string") return controller.select(value)
       if (action === "back" && navigation().canGoBack()) return navigation().goBack()
       if (action === "forward" && navigation().canGoForward()) return navigation().goForward()
-      if (action === "reload") return controller.active().webContents.reload()
+      if (action === "reload")
+        return (settingsOpen && panel ? panel.webContents : controller.active().webContents).reload()
+      if (action === "settings" && host.createPanel) {
+        controller.select("opencode")
+        if (!panel) {
+          panel = host.createPanel({ id: "sigma-settings", html: "desktop-tab/settings.html", preload: "settings" })
+          const view = panel
+          register(view.webContents, {
+            role: "settings",
+            request(action) {
+              settingsOpen = false
+              view.setVisible(false)
+              if (action === "opencode") controller.select("opencode")
+              content.setVisible(controller.id() === "opencode")
+              controller.active().setVisible(true)
+              sendState()
+              controller.active().webContents.focus()
+              if (action === "opencode") host.command("settings.open")
+            },
+          })
+          view.webContents.once("did-navigate", (_event, url) => {
+            const client = clients.get(view.webContents.id)
+            if (client) client.url = url
+          })
+          view.webContents.on("will-navigate", (event, url) => {
+            if (clients.get(view.webContents.id)?.url === url) return
+            event.preventDefault()
+          })
+          view.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
+          win.contentView.addChildView(view)
+        }
+        settingsOpen = true
+        content.setVisible(false)
+        controller.views().forEach((view) => view.setVisible(false))
+        panel.setVisible(true)
+        host.setControlColor()
+        win.contentView.addChildView(bar)
+        layout()
+        sendState()
+        panel.webContents.focus()
+        return
+      }
       if (action === "settings" || action === "login") {
         controller.select("opencode")
         host.command(action === "settings" ? "settings.open" : "sso.login")
@@ -208,12 +269,13 @@ function createWindow(host: DesktopWindowHost) {
   return {
     primary: primary.webContents,
     contentView: content,
-    active: () => controller.active().webContents,
+    active: () => (settingsOpen && panel ? panel.webContents : controller.active().webContents),
     forget: () => host.storage.clear(namespace),
     dispose() {
       refresh.delete(sendState)
       win.off("resize", layout)
       controller.dispose()
+      if (panel && !panel.webContents.isDestroyed()) panel.webContents.close({ waitForBeforeUnload: false })
       if (!bar.webContents.isDestroyed()) bar.webContents.close({ waitForBeforeUnload: false })
     },
   }
@@ -269,10 +331,12 @@ function initialization(tab?: DesktopTabInitialization) {
   }
 }
 
-function requireClient(event: IpcMainInvokeEvent, role: "bar" | "renderer" | "site") {
+function requireClient(event: IpcMainInvokeEvent, role: "bar" | "renderer" | "site" | "settings") {
   const client = clients.get(event.sender.id)
   if (!client || client.role !== role || event.senderFrame !== event.sender.mainFrame)
     throw new Error("Invalid desktop tab sender")
+  if (role === "settings" && (!client.url || event.senderFrame.url !== client.url))
+    throw new Error("Invalid settings origin")
   if (role === "site" && (!client.tab || new URL(event.senderFrame.url).origin !== new URL(client.tab.url).origin))
     throw new Error("Invalid desktop tab origin")
   return client

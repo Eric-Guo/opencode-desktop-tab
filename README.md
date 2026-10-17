@@ -13,7 +13,15 @@ flowchart LR
 
 OpenCode owns application lifecycle, managed service discovery, native menus, the main renderer's RPC transport, window recovery, appearance, and SQLite. Desktop Tab owns configuration, sidebar UI, tab view lifetimes, site navigation/permissions, encrypted cookie snapshots, THAPE SSO, and external-site preload APIs. Only `@opencode/desktop/extension` is imported from desktop, and it is a **type-only public contract**. There are no imports from desktop, app, core, or server internals.
 
-Its `environment` hook sets `OPENCODE_CONFIG_DIR` to the resources `thape-config` directory in packaged builds and as the development fallback; an explicit development `OPENCODE_CONFIG_DIR` still wins. Both desktop tabs and the server use that directory, and server settings changes write there. The server loads well-known defaults, standard user configuration, the selected global directory, and project configuration in increasing priority. Its `beforeQuit` hook requests a service stop when exiting through the account dialog. These hooks are optional additions to host API 1 and require a host implementing them.
+Its `environment` hook supplies `OPENCODE_CONFIG_DEFAULTS_DIR` for the bundled `thape-config` resources.
+The server loads these distribution defaults before standard user configuration. An inherited
+`OPENCODE_CONFIG_DIR` pointing to the bundled directory, or an identified OpenCode source package's
+`resources/thape-config`, is demoted to distribution defaults. Other explicit custom directories,
+project configuration, and managed settings retain their precedence; unrecognized paths stay custom.
+The tab configuration still comes from the bundled directory in packaged builds, or the explicit
+development configuration directory when supplied. Agents, skills, and plugins remain discoverable
+from the distribution directory. The `beforeQuit` hook requests a service stop when exiting through
+the account dialog. These hooks are optional additions to host API 1.
 
 The implementation replaces the window-manager fork from `0ac1b09201^..089e35941c` with a small host adapter and a per-window tab controller. Updating sites, sidebar controls, SSO endpoints, or tab lifecycle no longer requires modifying OpenCode's window creation or IPC implementation.
 
@@ -193,3 +201,39 @@ Cookie snapshots migrate from the previous encrypted electron-store file and all
 This checkout is ignored by the parent repository. Configure its Git remote when the new repository is created; no remote URL is assumed. Commit and release extension changes here. Commit host API changes and its workspace lockfile in OpenCode. Keep API 1 backward compatible or introduce a new version deliberately. The host rejects unsupported runtime and manifest versions before loading windows.
 
 Tests cover configuration, view lifetimes, site policy, SSO behavior, and actual sandboxed Electron IPC with temporary profiles and local fixture sites. The Electron smoke test never uses the installed desktop profile or the live background service. Its rejected-sender and rejected-origin log messages are expected assertions. Live THAPE account authentication and Windows/Linux native window behavior still need release QA.
+
+## SigmaAgents settings
+
+The sidebar settings control opens a bundled SigmaAgents page with a search-provider selector.
+Its OpenCode settings button opens the primary renderer's existing settings. On older API 1 hosts
+without the optional `createPanel` capability, the sidebar continues to open OpenCode settings.
+
+The page uses an isolated, nonpersistent session and its own sandboxed preload. It has no desktop
+RPC bridge or service-credential injection. Its IPC accepts only registered top-level settings
+contents at their initial bundled URL. External sites and navigated settings contents cannot save
+settings. Main uses the existing `websearch.providers`, `config.get`, and
+`experimental.config.update` APIs and returns only provider metadata and search selection/source.
+The IPC never accepts an arbitrary config patch, file path, or HTTP endpoint.
+
+Search choices patch `websearch.provider` in the standard user's `opencode.jsonc` (normally
+`~/.config/opencode/opencode.jsonc`), preserving comments and unrelated fields. They do not write
+installation resources or a separate desktop preference store. Kimi remains the distribution
+default until the user chooses another provider. Project and managed configuration may override
+the user preference; the page shows the effective provider and its source for the global location.
+It does not infer the current project from an embedded agent's local state.
+
+The provider list reuses `WebSearch.Provider`; credentials are managed through OpenCode settings.
+Opening or saving this page does not call credential APIs or send a search.
+The existing Kimi-to-Exa request fallback remains in place. No DeepSeek search integration is added.
+Release the host, server, and extension changes together; a server without the expanded config
+patch and `target=user` support shows a retryable settings error.
+
+The Electron fixture builds the real desktop renderer and preloads from the host's production
+Electron Vite configuration instead of compiling each preload entry with Bun. Shared imports must remain inline because the Electron sandbox
+cannot load sibling CommonJS chunks. On macOS, the fixture creates a native hidden-titlebar window,
+checks its traffic-light position against the sidebar inset, and clicks the real settings and help
+controls. Bundled pages use the production `oc://renderer` loader and panel factory, including the
+panel's isolated session. The fixture asserts actual SigmaAgents and OpenCode settings content,
+including reopening from OpenCode and web tabs, rather than only recording a menu command.
+It uses temporary profiles, fixture-owned native state, and the shared local API harness throughout.
+Set `DESKTOP_TAB_SCREENSHOTS` to an output directory to retain settings screenshots.

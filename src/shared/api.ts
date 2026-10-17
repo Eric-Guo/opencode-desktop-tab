@@ -1,3 +1,5 @@
+import type { WebSearch } from "@opencode/schema/websearch"
+
 export type CybrosCurrentUser = { chinese_name: string; clerk_code: string }
 export type AgentStorageKeys = {
   sessionID: string
@@ -18,4 +20,12 @@ export type TabsState = {
   ssoConfigured: boolean
   tabs: { id: string; title: string; label: string; skipDisplay: boolean }[]
   navigation: { canGoBack: boolean; canGoForward: boolean }
+}
+
+export type SearchSettings = {
+  providers: WebSearch.Provider[]
+  selection: string | false | null
+  saved: string | false | null
+  source: string | null
+  file: string
 }

@@ -11,4 +11,22 @@ export const copy = {
   help: "Help",
   settings: "Settings",
   debug: "Debug",
+  sigmaSettings: "SigmaAgents settings",
+  searchTitle: "Search provider",
+  searchDescription:
+    "Choose the global search provider. Project and managed configuration can override this preference.",
+  searchCredentialNote:
+    "Manage search credentials in OpenCode settings. Kimi search may fall back to Exa when a request fails.",
+  searchSave: "Save",
+  searchSaved: "Saved. New searches use this preference unless another configuration overrides it.",
+  searchOverridden: "Saved, but another configuration currently overrides this preference.",
+  searchLoading: "Loading search settings…",
+  searchFailed: "Could not load or save search settings. Check the service and your user configuration, then retry.",
+  searchEmpty: "No supported search providers are registered.",
+  searchFile: "User configuration",
+  searchSource: "Effective configuration",
+  searchEffective: "Current provider",
+  retry: "Retry",
+  openCodeSettings: "OpenCode settings",
+  closeSettings: "Close settings",
 }

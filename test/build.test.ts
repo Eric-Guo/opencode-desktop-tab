@@ -46,7 +46,14 @@ test.each([
     ),
     Bun.write(
       join(directory, "desktop/package.json"),
-      JSON.stringify({ scripts: { prebuild: "bun ../build.ts desktop-prebuild", build: "bun ../build.ts desktop" } }),
+      JSON.stringify({ scripts: { prebuild: "bun prebuild.ts desktop-prebuild", build: "bun ../build.ts desktop" } }),
+    ),
+    Bun.write(
+      join(directory, "desktop/prebuild.ts"),
+      `import { buildExtension } from ${JSON.stringify(new URL("../../desktop/scripts/build-extension.ts", import.meta.url).pathname)}
+await buildExtension()
+await import("../build.ts")
+`,
     ),
     Bun.write(
       join(directory, "build.ts"),
@@ -74,5 +81,5 @@ process.exit(step === ${JSON.stringify(input.failure)} ? 23 : 0)
     stdout.split(/\r?\n/).filter((line) => line.startsWith("built:")),
     stderr,
   ).toEqual(input.steps.map((step) => `built:${step}`))
-  expect(code, stderr).toBe(input.failure ? 23 : 0)
+  expect(code, stderr).toBe(input.failure ? (input.projects.some((project) => project === input.failure) ? 1 : 23) : 0)
 })

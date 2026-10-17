@@ -4,6 +4,7 @@
   "renderer": "src/renderer/index.tsx",
   "preload": "src/preload/index.ts",
   "preloads": {
+    "settings": "src/preload/settings.ts",
     "tabbar": "src/preload/tabbar.ts",
     "external-tab": "src/preload/external-tab.ts"
   },
@@ -11,6 +12,7 @@
     "../plm-meeting": "build:shared"
   },
   "assets": {
+    "desktop-tab/settings.html": "src/renderer/settings.html",
     "desktop-tab/tabbar.html": "src/renderer/tabbar.html",
     "sigma-agents": "../plm-meeting/dist-shared/sigma-agents",
     "assets": "../plm-meeting/dist-shared/assets"
