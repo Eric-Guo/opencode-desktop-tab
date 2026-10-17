@@ -1,5 +1,5 @@
 import contextMenu from "electron-context-menu"
-import { copy } from "../shared/copy"
+import { copy, settingsLocale } from "../shared/copy"
 import { app, net, View, WebContentsView } from "electron"
 import type { WebContents, IpcMainInvokeEvent } from "electron"
 import { join } from "node:path"
@@ -27,6 +27,7 @@ const clients = new Map<
     tab?: ExternalDesktopTab
     initialization?: DesktopTabInitialization
     request?: (action: string, value?: unknown) => void
+    locale?: () => string
   }
 >()
 const refresh = new Set<() => void>()
@@ -70,6 +71,7 @@ const extension: DesktopExtension = {
     return {
       "desktop-tabs-settings": async (event, provider) => {
         const client = requireClient(event, "settings")
+        if (provider === "locale") return client.locale?.()
         if (provider === "opencode") return client.request?.("opencode")
         if (provider === "close") return client.request?.("close")
         if (provider !== undefined && typeof provider !== "string") throw new Error("Invalid search provider")
@@ -220,6 +222,8 @@ function createWindow(host: DesktopWindowHost) {
           const view = panel
           register(view.webContents, {
             role: "settings",
+            locale: () =>
+              settingsLocale(host.storage.get("opencode.global.dat", "language"), app.getPreferredSystemLanguages()),
             request(action) {
               settingsOpen = false
               view.setVisible(false)

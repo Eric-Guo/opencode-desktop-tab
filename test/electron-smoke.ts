@@ -10,6 +10,8 @@ import { createPanel } from "../../desktop/src/main/windows/panel"
 import { loadWebContents, registerRendererProtocol } from "../../desktop/src/main/windows/protocol"
 import { registerRendererScheme } from "../../desktop/src/main/windows/scheme"
 import { rendererFixture } from "../../desktop/test/fixture/renderer"
+import { openDatabase } from "../../desktop/src/main/storage/database"
+import { createStateStore } from "../../desktop/src/main/storage/state"
 import { emitIpcEvent } from "../../desktop/src/main/ipc-events"
 import { MenuCommandTriggered } from "../../desktop/src/shared/ipc-rpc/events"
 import { createMockServerHandler } from "../../app/e2e/utils/mock-server"
@@ -34,6 +36,9 @@ async function main() {
   }, 60000)
   let selected = "searchkimi"
   const changes: string[] = []
+  let failure = false
+  let empty = false
+  let pending: Promise<void> | undefined
   const userFile = join(directory, ".config/opencode/opencode.jsonc")
   const configEntries = [
     {
@@ -63,14 +68,21 @@ async function main() {
       return
     }
     if (request.url?.startsWith("/api/websearch/provider")) {
+      if (failure) {
+        response.writeHead(503).end()
+        return
+      }
+      if (pending) await pending
       response.setHeader("content-type", "application/json")
       response.end(
         JSON.stringify({
-          data: [
-            { id: "searchkimi", name: "Kimi" },
-            { id: "exa", name: "Exa" },
-            { id: "deepseek", name: "Unsupported fixture provider" },
-          ],
+          data: empty
+            ? []
+            : [
+                { id: "searchkimi", name: "Kimi" },
+                { id: "exa", name: "Exa" },
+                { id: "deepseek", name: "Unsupported fixture provider" },
+              ],
         }),
       )
       return
@@ -120,7 +132,10 @@ async function main() {
   const address = server.address()
   assert(address && typeof address === "object")
   const origin = `http://127.0.0.1:${address.port}`
-  const rendererBridge = await rendererFixture(origin)
+  const database = openDatabase(join(directory, "fixture.sqlite"))
+  const storage = createStateStore(database.db)
+  storage.set("opencode.global.dat", "language", JSON.stringify({ locale: "en" }))
+  const rendererBridge = await rendererFixture(origin, storage)
   process.env.ELECTRON_7777_RENDERER_URL = origin + "/legacy/"
   process.env.ELECTRON_PLM_MEETING_RENDERER_URL = origin + "/meeting/"
   delete process.env.ELECTRON_LOCAL_TWO_RENDERER_URL
@@ -217,17 +232,7 @@ async function main() {
     ([channel, handler]) => ipcMain.handle(channel, handler),
   )
   ipcMain.handle("desktop-window-snapshot", () => ({ storage: {}, extensions: rendererBridge.extensions }))
-  const records = new Map<string, string>()
   const commands: string[] = []
-  const storage = {
-    get: (name: string, key: string) => records.get(`${name}:${key}`) ?? null,
-    set: (name: string, key: string, value: string) => {
-      records.set(`${name}:${key}`, value)
-    },
-    clear: (name: string) => {
-      ;[...records.keys()].filter((key) => key.startsWith(name + ":")).forEach((key) => records.delete(key))
-    },
-  }
   function create(id: string) {
     const win = new BrowserWindow({
       show: false,
@@ -437,32 +442,6 @@ async function main() {
     )
     console.info("Electron fixture: settings saved")
     first.win.show()
-    settings.focus()
-    for (const width of [1000, 420]) {
-      if (first.win.getSize()[0] !== width) {
-        const resized = new Promise<void>((resolve) => first.win.once("resize", () => resolve()))
-        first.win.setSize(width, 700)
-        await resized
-      }
-      const viewportDeadline = Date.now() + 10000
-      while ((await settings.executeJavaScript("innerWidth")) !== first.win.getContentBounds().width - 80) {
-        if (Date.now() > viewportDeadline)
-          throw new Error(
-            `Settings viewport resize timed out: ${JSON.stringify({
-              window: first.win.getContentBounds(),
-              viewport: await settings.executeJavaScript("({width: innerWidth, ratio: devicePixelRatio})"),
-              zoom: settings.getZoomFactor(),
-              views: first.win.contentView.children.map((view) => view.getBounds()),
-            })}`,
-          )
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      }
-      assert.equal(await settings.executeJavaScript("document.documentElement.scrollWidth <= innerWidth"), true)
-      assert.equal(await settings.executeJavaScript("innerWidth"), first.win.getContentBounds().width - 80)
-      const screenshot = await capture(settings)
-      assert.equal(screenshot.isEmpty(), false)
-      if (screenshots) await writeFile(join(screenshots, `sigma-settings-${width - 80}.png`), screenshot.toPNG())
-    }
     await assert.rejects(
       () => settings.executeJavaScript("window.sigmaSettings.set('deepseek')"),
       /Invalid search provider/,
@@ -512,6 +491,202 @@ async function main() {
       assert.equal(first.shell.contentView!.getVisible(), true)
     }
     console.info("Electron fixture: both settings pages reopen from OpenCode and web tabs")
+    for (const language of [
+      {
+        locale: "zh",
+        lang: "zh-Hans",
+        label: "简体中文",
+        back: "返回应用",
+        title: "SigmaAgents 设置",
+        description: "选择全局搜索服务提供商。项目配置和托管配置可以覆盖此偏好设置。",
+        credentials: "请在 OpenCode 设置中管理搜索凭据。Kimi 搜索请求失败时可能会回退到 Exa。",
+        labels: ["搜索服务提供商", "保存", "重试", "当前提供商", "用户配置", "生效配置", "关闭设置", "OpenCode 设置"],
+        loading: "正在加载搜索设置…",
+        saving: "正在保存搜索设置…",
+        saved: "已保存。新的搜索将使用此偏好设置，除非其他配置将其覆盖。",
+        overridden: "已保存，但目前有其他配置覆盖了此偏好设置。",
+        failed: "无法加载或保存搜索设置。请检查服务和用户配置，然后重试。",
+        empty: "尚未注册支持的搜索服务提供商。",
+      },
+      {
+        locale: "en",
+        lang: "en",
+        label: "English",
+        back: "Back to app",
+        title: "SigmaAgents settings",
+        description:
+          "Choose the global search provider. Project and managed configuration can override this preference.",
+        credentials:
+          "Manage search credentials in OpenCode settings. Kimi search may fall back to Exa when a request fails.",
+        labels: [
+          "Search provider",
+          "Save",
+          "Retry",
+          "Current provider",
+          "User configuration",
+          "Effective configuration",
+          "Close settings",
+          "OpenCode settings",
+        ],
+        loading: "Loading search settings…",
+        saving: "Saving search settings…",
+        saved: "Saved. New searches use this preference unless another configuration overrides it.",
+        overridden: "Saved, but another configuration currently overrides this preference.",
+        failed: "Could not load or save search settings. Check the service and your user configuration, then retry.",
+        empty: "No supported search providers are registered.",
+      },
+    ]) {
+      await first.shell.primary.executeJavaScript(
+        "document.querySelector('[data-action=settings-language] [data-component=select-v2]').focus()",
+      )
+      first.shell.primary.sendInputEvent({ type: "keyDown", keyCode: "Space" })
+      first.shell.primary.sendInputEvent({ type: "keyUp", keyCode: "Space" })
+      await until(
+        () => first.shell.primary.executeJavaScript("Boolean(document.querySelector('[role=option]'))"),
+        "existing language picker",
+      )
+      await first.shell.primary.executeJavaScript(
+        `[...document.querySelectorAll('[role=option]')].find(option => option.textContent.trim() === ${JSON.stringify(language.label)}).click()`,
+      )
+      await until(
+        async () =>
+          (await first.shell.primary.executeJavaScript("document.documentElement.lang")) === language.lang &&
+          JSON.parse(storage.get("opencode.global.dat", "language") ?? "{}").locale === language.locale,
+        "language selected and persisted through production storage RPC",
+      )
+      await first.shell.primary.executeJavaScript(
+        `[...document.querySelectorAll('[data-testid=settings-screen] button')].find(button => button.textContent.trim() === ${JSON.stringify(language.back)}).click()`,
+      )
+      const loading = Promise.withResolvers<void>()
+      pending = loading.promise
+      await first.bar.executeJavaScript("document.querySelector('#settings').click()")
+      await until(
+        () =>
+          settings.executeJavaScript(
+            `document.querySelector('#status').textContent === ${JSON.stringify(language.loading)}`,
+          ),
+        "localized loading status after switching the existing language setting",
+      )
+      loading.resolve()
+      pending = undefined
+      await until(
+        () => settings.executeJavaScript("!document.querySelector('#save').disabled"),
+        "localized settings loaded",
+      )
+      assert.equal(await settings.executeJavaScript("document.documentElement.lang"), language.lang)
+      assert.equal(await settings.executeJavaScript("document.title"), language.title)
+      assert.equal(await settings.executeJavaScript("document.querySelector('h1').textContent"), language.title)
+      assert.deepEqual(
+        await settings.executeJavaScript(
+          "['#search-title', '#save', '#retry', '[data-copy=searchEffective]', '[data-copy=searchFile]', '[data-copy=searchSource]', '#close', '#opencode'].map(selector => document.querySelector(selector).textContent)",
+        ),
+        language.labels,
+      )
+      assert.equal(
+        await settings.executeJavaScript(
+          "document.getElementById(document.querySelector('#provider').getAttribute('aria-labelledby')).textContent",
+        ),
+        language.labels[0],
+      )
+      assert.equal(
+        await settings.executeJavaScript(
+          "document.getElementById(document.querySelector('#provider').getAttribute('aria-describedby')).textContent",
+        ),
+        language.description,
+      )
+      assert.equal(
+        await settings.executeJavaScript("document.querySelector('[data-copy=searchCredentialNote]').textContent"),
+        language.credentials,
+      )
+      assert.deepEqual(
+        await settings.executeJavaScript(
+          "[...document.querySelector('#provider').options].map(option => option.textContent)",
+        ),
+        ["Kimi", "Exa"],
+      )
+      const saving = Promise.withResolvers<void>()
+      pending = saving.promise
+      await settings.executeJavaScript("document.querySelector('#save').click()")
+      await until(
+        () =>
+          settings.executeJavaScript(
+            `document.querySelector('#status').textContent === ${JSON.stringify(language.saving)}`,
+          ),
+        "localized saving status",
+      )
+      saving.resolve()
+      pending = undefined
+      await until(
+        () =>
+          settings.executeJavaScript(
+            `document.querySelector('#status').textContent === ${JSON.stringify(language.saved)}`,
+          ),
+        "localized success status",
+      )
+      configEntries.push({
+        type: "document",
+        path: "/fixture/managed/opencode.jsonc",
+        info: { websearch: { provider: "searchkimi" } },
+      })
+      await settings.executeJavaScript("document.querySelector('#retry').click()")
+      await until(
+        () =>
+          settings.executeJavaScript(
+            `document.querySelector('#status').textContent === ${JSON.stringify(language.overridden)}`,
+          ),
+        "localized override warning",
+      )
+      configEntries.pop()
+      failure = true
+      await settings.executeJavaScript("document.querySelector('#retry').click()")
+      await until(
+        () =>
+          settings.executeJavaScript(
+            `document.querySelector('#status').textContent === ${JSON.stringify(language.failed)}`,
+          ),
+        "localized error status",
+      )
+      failure = false
+      empty = true
+      await settings.executeJavaScript("document.querySelector('#retry').click()")
+      await until(
+        () =>
+          settings.executeJavaScript(
+            `document.querySelector('#status').textContent === ${JSON.stringify(language.empty)}`,
+          ),
+        "localized empty status",
+      )
+      assert.equal(await settings.executeJavaScript("document.querySelector('#save').disabled"), true)
+      empty = false
+      await settings.executeJavaScript("document.querySelector('#retry').click()")
+      await until(
+        () => settings.executeJavaScript("!document.querySelector('#save').disabled"),
+        "settings retry recovery",
+      )
+      for (const width of [1000, 420]) {
+        first.win.setSize(width, 700)
+        await until(
+          async () => (await settings.executeJavaScript("innerWidth")) === first.win.getContentBounds().width - 80,
+          "localized settings viewport",
+        )
+        assert.equal(await settings.executeJavaScript("document.documentElement.scrollWidth <= innerWidth"), true)
+        const screenshot = await capture(settings)
+        assert.equal(screenshot.isEmpty(), false)
+        if (screenshots)
+          await writeFile(join(screenshots, `sigma-settings-${language.locale}-${width - 80}.png`), screenshot.toPNG())
+      }
+      await settings.executeJavaScript("window.sigmaSettings.openCode()")
+      await until(
+        () =>
+          first.shell.primary.executeJavaScript(
+            "Boolean(document.querySelector('[data-testid=settings-screen]')?.checkVisibility())",
+          ),
+        "existing settings for the next language",
+      )
+    }
+    console.info(
+      "Electron fixture: English/Chinese settings, real language picker, loading/saving/success/override/error/empty/retry and narrow/wide layouts passed",
+    )
     first.win.hide()
     await first.bar.executeJavaScript("window.desktopTabs.select('site')")
     await loaded(first.shell.active())
@@ -652,6 +827,8 @@ async function main() {
     )
     clearTimeout(timeout)
     await rendererBridge.dispose()
+    storage.close()
+    database.close()
     await api.dispose()
     server.close()
     app.exit(0)
@@ -668,6 +845,8 @@ async function main() {
     )
     clearTimeout(timeout)
     await rendererBridge.dispose()
+    storage.close()
+    database.close()
     await api.dispose()
     server.closeAllConnections()
     server.close()
