@@ -375,6 +375,11 @@ function configureContextMenu(view: WebContentsView) {
     showSaveImageAs: true,
     showLookUpSelection: false,
     showSearchWithGoogle: false,
-    append: () => [{ label: copy.debug, click: () => view.webContents.openDevTools() }],
+    append: (actions, parameters) => {
+      // electron-dl assumes every session download has an owning WebContents, including data: images.
+      actions.saveImageAs({}).click = () => view.webContents.downloadURL(parameters.srcURL)
+
+      return [{ label: copy.debug, click: () => view.webContents.openDevTools() }]
+    },
   })
 }

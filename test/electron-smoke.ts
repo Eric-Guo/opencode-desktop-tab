@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { createServer } from "node:http"
-import { app, BrowserWindow, WebContentsView, ipcMain } from "electron"
+import { app, BrowserWindow, WebContentsView, ipcMain, Menu } from "electron"
 import type { WebContents } from "electron"
 import { join } from "node:path"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import type { DesktopWindowHost } from "@opencode/desktop/extension"
 import extension from "../src/main/index"
 import { createPanel } from "../../desktop/src/main/windows/panel"
@@ -727,6 +727,7 @@ async function main() {
     await loaded(local)
     assert(meeting.isDestroyed())
     assert.equal(await local.executeJavaScript("document.title"), "Local Two")
+    await verifyImageSaving(local)
     assert.equal(first.renderers.at(-1)!.devURL, false)
     assert.equal(first.colors.at(-1), "#123456")
     assert.deepEqual(extension.rendererData!(local), {
@@ -823,7 +824,7 @@ async function main() {
     second.win.destroy()
     stranger.destroy()
     console.log(
-      "Electron smoke passed: UI, mixed local/web agents, independent dev/bundled renderers, release/restore, initialization, multi-window isolation, sender/origin checks, login action, disposal",
+      "Electron smoke passed: UI, mixed local/web agents, independent dev/bundled renderers, image saving, release/restore, initialization, multi-window isolation, sender/origin checks, login action, disposal",
     )
     clearTimeout(timeout)
     await rendererBridge.dispose()
@@ -852,6 +853,94 @@ async function main() {
     server.close()
     BrowserWindow.getAllWindows().forEach((win) => win.destroy())
     app.exit(1)
+  }
+}
+
+async function verifyImageSaving(contents: WebContents) {
+  const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6XQAAAAASUVORK5CYII="
+  const url = `data:image/png;base64,${image}`
+  const blob = await contents.executeJavaScript(
+    `URL.createObjectURL(new Blob([Uint8Array.from(atob(${JSON.stringify(image)}), c => c.charCodeAt(0))], {type: "image/png"}))`,
+  )
+  const popup = Menu.prototype.popup
+  const menus: Menu[] = []
+
+  // Capture the real menu so native popups never interrupt the fixture or the user's desktop.
+  Menu.prototype.popup = function () {
+    menus.push(this)
+  }
+
+  try {
+    for (const item of [
+      { name: "inline", url, cancel: false },
+      { name: "blob", url: blob, cancel: false },
+      { name: "cancel", url, cancel: true },
+      { name: "repeat", url, cancel: false },
+    ]) {
+      contents.emit("context-menu", {}, {
+        mediaType: "image",
+        srcURL: item.url,
+        x: 1,
+        y: 1,
+        selectionText: "",
+        linkURL: "",
+        isEditable: false,
+        dictionarySuggestions: [],
+        editFlags: {},
+      })
+      const menu = menus.pop()
+
+      assert(menu)
+      assert(menu.getMenuItemById("copyImage"))
+      const save = menu.getMenuItemById("saveImageAs")
+
+      assert(save)
+      assert.equal(save.label, "Sa&ve Image As…")
+      const listeners = contents.session.listenerCount("will-download")
+      const failure = Promise.withResolvers<never>()
+      const background = Promise.withResolvers<void>()
+
+      process.once("uncaughtException", failure.reject)
+      try {
+        const done = new Promise<void>((resolve) => {
+          contents.session.once("will-download", (_event, download) => {
+            download.setSavePath(join(directory, `${item.name}.png`))
+            download.once("done", (_event, state) => {
+              assert.equal(state, item.cancel ? "cancelled" : "completed")
+              resolve()
+            })
+            // Session downloads have no owning WebContents. An electron-dl listener left by the
+            // menu action must not intercept this concurrent download and crash the main process.
+            contents.session.once("will-download", (_event, download, owner) => {
+              assert.equal(owner, null)
+              download.setSavePath(join(directory, `${item.name}-background.png`))
+              download.once("done", (_event, state) => {
+                assert.equal(state, "completed")
+                background.resolve()
+              })
+            })
+            contents.session.downloadURL(url)
+            if (item.cancel) setImmediate(() => download.cancel())
+          })
+          save.click(undefined, undefined, {})
+        })
+
+        await Promise.race([Promise.all([done, background.promise]), failure.promise])
+      } finally {
+        process.off("uncaughtException", failure.reject)
+      }
+
+      if (!item.cancel)
+        assert.deepEqual(await readFile(join(directory, `${item.name}.png`)), Buffer.from(image, "base64"))
+
+      assert.deepEqual(await readFile(join(directory, `${item.name}-background.png`)), Buffer.from(image, "base64"))
+      assert.equal(contents.session.listenerCount("will-download"), listeners)
+    }
+
+    console.info("Electron fixture: embedded image save, blob, cancellation, and repeated save passed")
+  } finally {
+    Menu.prototype.popup = popup
+    await contents.executeJavaScript(`URL.revokeObjectURL(${JSON.stringify(blob)})`)
   }
 }
 
