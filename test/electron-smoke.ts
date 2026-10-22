@@ -1,12 +1,14 @@
 import assert from "node:assert/strict"
+import { randomBytes } from "node:crypto"
 import { createServer } from "node:http"
-import { app, BrowserWindow, WebContentsView, ipcMain, Menu } from "electron"
-import type { WebContents } from "electron"
+import { app, BrowserWindow, WebContentsView, ipcMain, Menu, dialog, nativeImage } from "electron"
+import type { BaseWindow, MessageBoxOptions, SaveDialogOptions, WebContents } from "electron"
 import { join } from "node:path"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import type { DesktopWindowHost } from "@opencode/desktop/extension"
 import extension from "../src/main/index"
 import { createPanel } from "../../desktop/src/main/windows/panel"
+import { saveImageAs } from "../../desktop/src/main/files/image"
 import { loadWebContents, registerRendererProtocol } from "../../desktop/src/main/windows/protocol"
 import { registerRendererScheme } from "../../desktop/src/main/windows/scheme"
 import { rendererFixture } from "../../desktop/test/fixture/renderer"
@@ -253,6 +255,7 @@ async function main() {
     }
     const renderers: Parameters<DesktopWindowHost["createRenderer"]>[0][] = []
     const colors: (string | undefined)[] = []
+    const saves: Promise<void>[] = []
     const shell = extension.createWindow!({
       window: win,
       id,
@@ -297,6 +300,11 @@ async function main() {
         track(value)
       },
       load: (value, html) => loadWebContents(value, html, { devURL: false }),
+      saveImageAs: (contents, url) => {
+        const saving = saveImageAs(contents, url)
+        saves.push(saving)
+        return saving
+      },
       openExternal: (url) => {
         commands.push(url)
       },
@@ -309,7 +317,7 @@ async function main() {
       },
       log: (message, error) => console.error(message, error),
     })
-    return { win, shell, bar: contents[0]!, renderers, colors, contents, preloadErrors }
+    return { win, shell, bar: contents[0]!, renderers, colors, contents, preloadErrors, saves }
   }
   async function loaded(contents: WebContents) {
     while (!contents.getURL() || contents.isLoadingMainFrame()) await new Promise((resolve) => setTimeout(resolve, 10))
@@ -727,7 +735,7 @@ async function main() {
     await loaded(local)
     assert(meeting.isDestroyed())
     assert.equal(await local.executeJavaScript("document.title"), "Local Two")
-    await verifyImageSaving(local)
+    await verifyImageSaving(local, first.win, first.saves)
     assert.equal(first.renderers.at(-1)!.devURL, false)
     assert.equal(first.colors.at(-1), "#123456")
     assert.deepEqual(extension.rendererData!(local), {
@@ -856,13 +864,15 @@ async function main() {
   }
 }
 
-async function verifyImageSaving(contents: WebContents) {
+async function verifyImageSaving(contents: WebContents, win: BrowserWindow, saves: Promise<void>[]) {
   const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6XQAAAAASUVORK5CYII="
   const url = `data:image/png;base64,${image}`
   const blob = await contents.executeJavaScript(
     `URL.createObjectURL(new Blob([Uint8Array.from(atob(${JSON.stringify(image)}), c => c.charCodeAt(0))], {type: "image/png"}))`,
   )
   const popup = Menu.prototype.popup
+  const saveDialog = dialog.showSaveDialog
+  const messageBox = dialog.showMessageBox
   const menus: Menu[] = []
 
   // Capture the real menu so native popups never interrupt the fixture or the user's desktop.
@@ -871,23 +881,118 @@ async function verifyImageSaving(contents: WebContents) {
   }
 
   try {
+    const large = nativeImage.createFromBitmap(randomBytes(1024 * 1024 * 4), { width: 1024, height: 1024 })
+    const png = large.toPNG()
+    const jpeg = large.toJPEG(80)
+    const svg = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><path d="M0 0h10v10z"/></svg>',
+    )
+
+    assert(png.length > 2 * 1024 * 1024)
     for (const item of [
-      { name: "inline", url, cancel: false },
-      { name: "blob", url: blob, cancel: false },
-      { name: "cancel", url, cancel: true },
-      { name: "repeat", url, cancel: false },
+      { name: "large", url: `data:image/png;base64,${png.toString("base64")}`, bytes: png, extension: "png" },
+      { name: "jpeg", url: `data:image/jpeg;base64,${jpeg.toString("base64")}`, bytes: jpeg, extension: "jpg" },
+      {
+        name: "encoded",
+        url: `data:image/svg+xml,${encodeURIComponent(svg.toString())}`,
+        bytes: svg,
+        extension: "svg",
+      },
+      { name: "cancel", url, bytes: Buffer.from(image, "base64"), extension: "png", cancel: true },
+      { name: "write-error", url, bytes: Buffer.from(image, "base64"), extension: "png", error: true },
+      { name: "repeat", url, bytes: Buffer.from(image, "base64"), extension: "png" },
     ]) {
-      contents.emit("context-menu", {}, {
-        mediaType: "image",
-        srcURL: item.url,
-        x: 1,
-        y: 1,
-        selectionText: "",
-        linkURL: "",
-        isEditable: false,
-        dictionarySuggestions: [],
-        editFlags: {},
-      })
+      const path = join(directory, item.error ? "missing/image.png" : `${item.name}.${item.extension}`)
+      const dialogs: string[] = []
+      const errors: string[] = []
+
+      if (item.cancel) await writeFile(path, "keep existing file")
+
+      // Only replace the native UI boundary. The menu action decodes and writes the real file.
+      dialog.showSaveDialog = async (...args: [BaseWindow, SaveDialogOptions] | [SaveDialogOptions]) => {
+        assert.equal(args[0], win)
+        const options = args[1]
+
+        assert(options)
+        assert.equal(options.defaultPath, join(app.getPath("downloads"), `image.${item.extension}`))
+        dialogs.push(path)
+        return { canceled: item.cancel ?? false, filePath: path }
+      }
+      dialog.showMessageBox = async (...args: [BaseWindow, MessageBoxOptions] | [MessageBoxOptions]) => {
+        assert.equal(args[0], win)
+        const options = args[1]
+
+        assert(options)
+        assert.equal(options.type, "error")
+        errors.push(options.detail ?? "")
+        return { response: 0, checkboxChecked: false }
+      }
+      contents.emit(
+        "context-menu",
+        {},
+        {
+          mediaType: "image",
+          srcURL: item.url,
+          x: 1,
+          y: 1,
+          selectionText: "",
+          linkURL: "",
+          isEditable: false,
+          dictionarySuggestions: [],
+          editFlags: {},
+        },
+      )
+      const menu = menus.pop()
+
+      assert(menu)
+      assert(menu.getMenuItemById("copyImage"))
+      const save = menu.getMenuItemById("saveImageAs")
+
+      assert(save)
+      const listeners = contents.session.listenerCount("will-download")
+
+      save.click(undefined, undefined, {})
+      const saving = saves.pop()
+
+      assert(saving, "the context menu must use the host image writer")
+      await saving
+      assert.deepEqual(dialogs, [path])
+      assert.equal(contents.session.listenerCount("will-download"), listeners)
+
+      if (item.error) {
+        assert.equal(errors.length, 1)
+        assert.match(errors[0]!, /ENOENT/)
+        await assert.rejects(readFile(path), { code: "ENOENT" })
+        continue
+      }
+
+      assert.deepEqual(errors, [])
+      assert.deepEqual(await readFile(path), item.cancel ? Buffer.from("keep existing file") : item.bytes)
+    }
+
+    dialog.showSaveDialog = saveDialog
+    dialog.showMessageBox = messageBox
+
+    for (const item of [
+      { name: "blob", url: blob, cancel: false },
+      { name: "blob-cancel", url: blob, cancel: true },
+      { name: "blob-repeat", url: blob, cancel: false },
+    ]) {
+      contents.emit(
+        "context-menu",
+        {},
+        {
+          mediaType: "image",
+          srcURL: item.url,
+          x: 1,
+          y: 1,
+          selectionText: "",
+          linkURL: "",
+          isEditable: false,
+          dictionarySuggestions: [],
+          editFlags: {},
+        },
+      )
       const menu = menus.pop()
 
       assert(menu)
@@ -924,8 +1029,10 @@ async function verifyImageSaving(contents: WebContents) {
           })
           save.click(undefined, undefined, {})
         })
+        const saving = saves.pop()
 
-        await Promise.race([Promise.all([done, background.promise]), failure.promise])
+        assert(saving)
+        await Promise.race([Promise.all([done, background.promise, saving]), failure.promise])
       } finally {
         process.off("uncaughtException", failure.reject)
       }
@@ -937,9 +1044,13 @@ async function verifyImageSaving(contents: WebContents) {
       assert.equal(contents.session.listenerCount("will-download"), listeners)
     }
 
-    console.info("Electron fixture: embedded image save, blob, cancellation, and repeated save passed")
+    console.info(
+      "Electron fixture: dialog-selected image files, original PNG/JPEG/SVG bytes, cancellation, write errors, blob and concurrent downloads passed",
+    )
   } finally {
     Menu.prototype.popup = popup
+    dialog.showSaveDialog = saveDialog
+    dialog.showMessageBox = messageBox
     await contents.executeJavaScript(`URL.revokeObjectURL(${JSON.stringify(blob)})`)
   }
 }

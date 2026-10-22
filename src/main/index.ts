@@ -135,7 +135,7 @@ function createWindow(host: DesktopWindowHost) {
   const content = new View()
   content.addChildView(primary)
   win.contentView.addChildView(content)
-  configureContextMenu(primary)
+  configureContextMenu(primary, host)
   let panel: WebContentsView | undefined
   let settingsOpen = false
   const namespace = `opencode.desktop-tabs.${host.id.replace(/[^a-zA-Z0-9._-]/g, "-")}.dat`
@@ -157,7 +157,7 @@ function createWindow(host: DesktopWindowHost) {
       }
     },
     attach(view) {
-      configureContextMenu(view)
+      configureContextMenu(view, host)
       host.window.contentView.addChildView(view)
       view.webContents.on("did-navigate", sendState)
       view.webContents.on("did-navigate-in-page", sendState)
@@ -369,15 +369,19 @@ function currentUser() {
   )
 }
 
-function configureContextMenu(view: WebContentsView) {
+function configureContextMenu(view: WebContentsView, host: DesktopWindowHost) {
   contextMenu({
     window: view,
     showSaveImageAs: true,
     showLookUpSelection: false,
     showSearchWithGoogle: false,
     append: (actions, parameters) => {
-      // electron-dl assumes every session download has an owning WebContents, including data: images.
-      actions.saveImageAs({}).click = () => view.webContents.downloadURL(parameters.srcURL)
+      actions.saveImageAs({}).click = () => {
+        if (host.saveImageAs) return host.saveImageAs(view.webContents, parameters.srcURL)
+
+        // Older API 1 hosts lack the inline-image writer. Still avoid electron-dl's null-owner crash.
+        view.webContents.downloadURL(parameters.srcURL)
+      }
 
       return [{ label: copy.debug, click: () => view.webContents.openDevTools() }]
     },
