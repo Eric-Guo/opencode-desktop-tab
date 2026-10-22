@@ -43,11 +43,16 @@ try {
     entrypoints: [new URL("./electron-smoke.ts", import.meta.url).pathname],
     target: "node",
     format: "esm",
-    external: ["electron", "jsonc-parser", "electron-context-menu"],
+    external: ["electron", "jsonc-parser"],
     plugins: [
       {
         name: "fixture-playwright",
         setup(build) {
+          // Packaging externalizes this dependency to the host's version, not the extension's.
+          build.onResolve({ filter: /^electron-context-menu$/ }, () => ({
+            path: pathToFileURL(Bun.resolveSync("electron-context-menu", join(extensionRoot, "../desktop"))).href,
+            external: true,
+          }))
           build.onResolve({ filter: /^@playwright\/test$/ }, () => ({
             path: pathToFileURL(Bun.resolveSync("@playwright/test", join(extensionRoot, "../app"))).href,
             external: true,

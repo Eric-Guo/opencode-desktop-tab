@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { randomBytes } from "node:crypto"
 import { createServer } from "node:http"
 import { app, BrowserWindow, WebContentsView, ipcMain, Menu, dialog, nativeImage } from "electron"
-import type { BaseWindow, MessageBoxOptions, SaveDialogOptions, WebContents } from "electron"
+import type { BaseWindow, ContextMenuParams, MessageBoxOptions, SaveDialogOptions, WebContents } from "electron"
 import { join } from "node:path"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import type { DesktopWindowHost } from "@opencode/desktop/extension"
@@ -300,8 +300,8 @@ async function main() {
         track(value)
       },
       load: (value, html) => loadWebContents(value, html, { devURL: false }),
-      saveImageAs: (contents, url) => {
-        const saving = saveImageAs(contents, url)
+      saveImageAs: (contents, url, context) => {
+        const saving = saveImageAs(contents, url, context)
         saves.push(saving)
         return saving
       },
@@ -873,6 +873,7 @@ async function verifyImageSaving(contents: WebContents, win: BrowserWindow, save
   const popup = Menu.prototype.popup
   const saveDialog = dialog.showSaveDialog
   const messageBox = dialog.showMessageBox
+  const zoom = contents.getZoomFactor()
   const menus: Menu[] = []
 
   // Capture the real menu so native popups never interrupt the fixture or the user's desktop.
@@ -891,6 +892,13 @@ async function verifyImageSaving(contents: WebContents, win: BrowserWindow, save
     assert(png.length > 2 * 1024 * 1024)
     for (const item of [
       { name: "large", url: `data:image/png;base64,${png.toString("base64")}`, bytes: png, extension: "png" },
+      {
+        name: "large-zoomed",
+        url: `data:image/png;base64,${png.toString("base64")}`,
+        bytes: png,
+        extension: "png",
+        zoom: 1.5,
+      },
       { name: "jpeg", url: `data:image/jpeg;base64,${jpeg.toString("base64")}`, bytes: jpeg, extension: "jpg" },
       {
         name: "encoded",
@@ -927,21 +935,29 @@ async function verifyImageSaving(contents: WebContents, win: BrowserWindow, save
         errors.push(options.detail ?? "")
         return { response: 0, checkboxChecked: false }
       }
-      contents.emit(
-        "context-menu",
-        {},
-        {
-          mediaType: "image",
-          srcURL: item.url,
-          x: 1,
-          y: 1,
-          selectionText: "",
-          linkURL: "",
-          isEditable: false,
-          dictionarySuggestions: [],
-          editFlags: {},
-        },
-      )
+      contents.setZoomFactor(item.zoom ?? 1)
+      await contents.executeJavaScript(`(async () => {
+        const image = document.getElementById("save-image-fixture") ?? document.body.appendChild(document.createElement("img"))
+        image.id = "save-image-fixture"
+        image.style.cssText = "position:fixed;left:120px;top:80px;width:100px;height:100px;z-index:2147483647"
+        image.src = ${JSON.stringify(item.url)}
+        await image.decode()
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      })()`)
+      const context = new Promise<ContextMenuParams>((resolve) => {
+        contents.once("context-menu", (_event, parameters) => resolve(parameters))
+      })
+
+      const point = { x: 150 * (item.zoom ?? 1), y: 110 * (item.zoom ?? 1) }
+
+      contents.sendInputEvent({ type: "mouseDown", button: "right", ...point, clickCount: 1 })
+      contents.sendInputEvent({ type: "mouseUp", button: "right", ...point, clickCount: 1 })
+      const parameters = await context
+
+      assert.equal(parameters.mediaType, "image")
+
+      // Exercise Chromium's real omission of oversized URLs; a synthetic context-menu event hides it.
+      if (item.name.startsWith("large")) assert.equal(parameters.srcURL, "")
       const menu = menus.pop()
 
       assert(menu)
@@ -1051,6 +1067,8 @@ async function verifyImageSaving(contents: WebContents, win: BrowserWindow, save
     Menu.prototype.popup = popup
     dialog.showSaveDialog = saveDialog
     dialog.showMessageBox = messageBox
+    contents.setZoomFactor(zoom)
+    await contents.executeJavaScript('document.getElementById("save-image-fixture")?.remove()')
     await contents.executeJavaScript(`URL.revokeObjectURL(${JSON.stringify(blob)})`)
   }
 }

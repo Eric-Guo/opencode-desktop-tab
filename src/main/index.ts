@@ -377,7 +377,7 @@ function configureContextMenu(view: WebContentsView, host: DesktopWindowHost) {
     showSearchWithGoogle: false,
     append: (actions, parameters) => {
       actions.saveImageAs({}).click = () => {
-        if (host.saveImageAs) return host.saveImageAs(view.webContents, parameters.srcURL)
+        if (host.saveImageAs) return host.saveImageAs(view.webContents, parameters.srcURL, parameters)
 
         // Older API 1 hosts lack the inline-image writer. Still avoid electron-dl's null-owner crash.
         view.webContents.downloadURL(parameters.srcURL)
