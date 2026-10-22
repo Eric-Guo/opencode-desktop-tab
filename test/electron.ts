@@ -9,6 +9,11 @@ const directory = await mkdtemp(join(tmpdir(), "desktop-tab-smoke-"))
 try {
   await symlink(new URL("../node_modules", import.meta.url).pathname, join(directory, "node_modules"))
   await mkdir(join(directory, "renderer/desktop-tab"), { recursive: true })
+  await Promise.all(
+    ["proxy-cert.pem", "proxy-key.pem"].map((file) =>
+      cp(new URL(`../../desktop/test/fixture/${file}`, import.meta.url), join(directory, file)),
+    ),
+  )
   await cp(new URL("../src/renderer/tabbar.html", import.meta.url), join(directory, "renderer/desktop-tab/tabbar.html"))
   await cp(
     new URL("../src/renderer/settings.html", import.meta.url),
@@ -67,7 +72,11 @@ try {
   process.exitCode = await Bun.spawn(
     [String(electron), ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []), join(directory, "smoke.mjs")],
     {
-      env: { ...process.env, DESKTOP_TAB_TEST_DIR: directory },
+      env: {
+        ...process.env,
+        DESKTOP_TAB_TEST_DIR: directory,
+        DESKTOP_TAB_TEST_PROXY_ONLY: process.argv.includes("--proxy") ? "1" : "0",
+      },
       stdio: ["ignore", "inherit", "inherit"],
       timeout: 90000,
     },

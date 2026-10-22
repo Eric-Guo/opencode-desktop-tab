@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import { randomBytes } from "node:crypto"
 import { createServer } from "node:http"
-import { app, BrowserWindow, WebContentsView, ipcMain, Menu, dialog, nativeImage, webContents } from "electron"
+import { app, BrowserWindow, WebContentsView, ipcMain, Menu, dialog, nativeImage, webContents, session } from "electron"
 import type { BaseWindow, ContextMenuParams, MessageBoxOptions, SaveDialogOptions, WebContents } from "electron"
 import { join } from "node:path"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import type { DesktopWindowHost } from "@opencode/desktop/extension"
+import type { DesktopWindowHost, DesktopProxyHost } from "@opencode/desktop/extension"
 import extension from "../src/main/index"
 import { createPanel } from "../../desktop/src/main/windows/panel"
 import { saveImageAs } from "../../desktop/src/main/files/image"
@@ -14,6 +14,9 @@ import { registerRendererScheme } from "../../desktop/src/main/windows/scheme"
 import { rendererFixture } from "../../desktop/test/fixture/renderer"
 import { openDatabase } from "../../desktop/src/main/storage/database"
 import { createStateStore } from "../../desktop/src/main/storage/state"
+import { createProxySettings } from "../../desktop/src/main/proxy-settings"
+import { createSessionProxy, getProxyEnvironment, getSessionProxyConfig } from "../../desktop/src/main/proxy"
+import { proxyFixture } from "../../desktop/test/fixture/proxy"
 import { emitIpcEvent } from "../../desktop/src/main/ipc-events"
 import { MenuCommandTriggered } from "../../desktop/src/shared/ipc-rpc/events"
 import { createMockServerHandler } from "../../app/e2e/utils/mock-server"
@@ -137,6 +140,15 @@ async function main() {
   const origin = `http://127.0.0.1:${address.port}`
   const database = openDatabase(join(directory, "fixture.sqlite"))
   const storage = createStateStore(database.db)
+  const proxy = createProxySettings(storage)
+  let restarts = 0
+  const proxyHost: DesktopProxyHost = {
+    get: async () => proxy.get(),
+    set: async (input) => proxy.set(input),
+    restart: () => {
+      restarts++
+    },
+  }
   storage.set("opencode.global.dat", "language", JSON.stringify({ locale: "en" }))
   const rendererBridge = await rendererFixture(origin, storage)
   process.env.ELECTRON_7777_RENDERER_URL = origin + "/legacy/"
@@ -225,15 +237,18 @@ async function main() {
     }),
   )
   await app.whenReady()
+  await verifyProxyNetwork()
   registerRendererProtocol(rendererRoot)
   console.info("Electron fixture: app ready")
   extension.environment!({ resourcesPath: directory })
   assert.equal(process.env.OPENCODE_CONFIG_DIR, directory)
   await extension.initialize!()
   assert.deepEqual(extension.serviceCors!(), [origin])
-  Object.entries(extension.ipc!({ connection: async () => ({ url: origin, password: "fixture-password" }) })).forEach(
-    ([channel, handler]) => ipcMain.handle(channel, handler),
-  )
+  const settingsHost = {
+    connection: async () => ({ url: origin, password: "fixture-password" }),
+    proxy: proxyHost as DesktopProxyHost | undefined,
+  }
+  Object.entries(extension.ipc!(settingsHost)).forEach(([channel, handler]) => ipcMain.handle(channel, handler))
   ipcMain.handle("desktop-window-snapshot", () => ({ storage: {}, extensions: rendererBridge.extensions }))
   const commands: string[] = []
   function create(id: string) {
@@ -299,6 +314,9 @@ async function main() {
       trackContents: (value) => {
         value.setBackgroundThrottling(false)
         track(value)
+      },
+      prepareNetwork: async (contents) => {
+        await contents.session.setProxy(getSessionProxyConfig(proxy.active, getProxyEnvironment(proxy.active, {})))
       },
       load: (value, html) => loadWebContents(value, html, { devURL: false }),
       saveImageAs: (contents, url, context) => {
@@ -407,6 +425,123 @@ async function main() {
     assert.equal(await settings.executeJavaScript("typeof window.electron"), "undefined")
     assert.equal(await settings.executeJavaScript("typeof window.desktopTabAccount"), "undefined")
     assert.deepEqual(extension.rendererData!(settings), {})
+    await until(
+      () => settings.executeJavaScript("!document.querySelector('#proxy-mode').disabled"),
+      "proxy settings loaded",
+    )
+    failure = true
+    await settings.executeJavaScript(`
+      document.querySelector('#proxy-mode').value = 'manual';
+      document.querySelector('#proxy-mode').dispatchEvent(new Event('input'));
+      document.querySelector('#proxy-url').value = 'http://127.0.0.1:7890';
+      document.querySelector('#proxy-url').dispatchEvent(new Event('input'));
+      window.dispatchEvent(new Event('focus'));
+    `)
+    await until(
+      () =>
+        settings.executeJavaScript(
+          "document.querySelector('#status').textContent === window.sigmaSettings.copy.searchFailed",
+        ),
+      "server failure with unsaved proxy input",
+    )
+    assert.equal(
+      await settings.executeJavaScript("document.querySelector('#proxy-url').value"),
+      "http://127.0.0.1:7890",
+    )
+    await settings.executeJavaScript("document.querySelector('#proxy-save').click()")
+    await until(
+      () =>
+        settings.executeJavaScript(
+          "!document.querySelector('#proxy-restart').hidden && !document.querySelector('#proxy-restart').disabled",
+        ),
+      "proxy saved without service",
+    )
+    assert.equal(restarts, 0)
+    assert.deepEqual(proxy.active, { mode: "default" })
+    assert.equal(createProxySettings(createStateStore(database.db)).active.mode, "manual")
+    await settings.executeJavaScript("window.sigmaSettings.restart()")
+    assert.equal(restarts, 1)
+    // The fixture records relaunch instead of quitting; reopening exercises the saved form.
+    await settings.executeJavaScript("window.sigmaSettings.close()")
+    await first.bar.executeJavaScript("document.querySelector('#settings').click()")
+    await until(
+      () => settings.executeJavaScript("document.querySelector('#proxy-url').value === 'http://127.0.0.1:7890'"),
+      "saved proxy reopens",
+    )
+    assert.deepEqual(
+      await settings.executeJavaScript(
+        "window.sigmaSettings.setProxy({mode:'manual',url:'socks5://localhost:1080',bypass:''})",
+      ),
+      { ok: false, error: "invalid" },
+    )
+    settingsHost.proxy = undefined
+    await settings.executeJavaScript("document.querySelector('#proxy-retry').click()")
+    await until(
+      () =>
+        settings.executeJavaScript(
+          "document.querySelector('#proxy-status').textContent === window.sigmaSettings.copy.proxyUnavailable",
+        ),
+      "older host proxy fallback",
+    )
+    settingsHost.proxy = proxyHost
+    await settings.executeJavaScript(
+      "window.sigmaSettings.setProxy({mode:'default'}); document.querySelector('#proxy-retry').click()",
+    )
+    failure = false
+    await settings.executeJavaScript("document.querySelector('#retry').click()")
+    await until(
+      () => settings.executeJavaScript("!document.querySelector('#save').disabled"),
+      "search settings recovered",
+    )
+    if (process.env.DESKTOP_TAB_TEST_PROXY_ONLY === "1") {
+      first.win.show()
+      for (const language of [
+        { locale: "zh", title: "网络代理" },
+        { locale: "en", title: "Network proxy" },
+      ]) {
+        storage.set("opencode.global.dat", "language", JSON.stringify({ locale: language.locale }))
+        await settings.executeJavaScript("window.dispatchEvent(new Event('focus'))")
+        await until(
+          () =>
+            settings.executeJavaScript(
+              `document.querySelector('#proxy-title').textContent === ${JSON.stringify(language.title)}`,
+            ),
+          "localized proxy form",
+        )
+        for (const width of [1000, 420]) {
+          first.win.setSize(width, 700)
+          await until(
+            async () => (await settings.executeJavaScript("innerWidth")) === first.win.getContentBounds().width - 80,
+            "proxy viewport",
+          )
+          assert.equal(await settings.executeJavaScript("document.documentElement.scrollWidth <= innerWidth"), true)
+        }
+      }
+      const rogue = new BrowserWindow({
+        show: false,
+        webPreferences: { preload: join(directory, "settings.cjs"), sandbox: true, contextIsolation: true },
+      })
+      await rogue.loadURL(origin)
+      await assert.rejects(
+        () => rogue.webContents.executeJavaScript("window.sigmaSettings.setProxy({mode:'direct'})"),
+        /Invalid desktop tab sender/,
+      )
+      await assert.rejects(
+        () => rogue.webContents.executeJavaScript("window.sigmaSettings.restart()"),
+        /Invalid desktop tab sender/,
+      )
+      rogue.destroy()
+      await settings.loadURL("data:text/html,<body>Untrusted settings</body>")
+      await assert.rejects(
+        () => settings.executeJavaScript("window.sigmaSettings.setProxy({mode:'direct'})"),
+        /Invalid settings origin/,
+      )
+      console.info(
+        "Proxy Electron smoke passed: durable save/reopen, deferred restart, offline editing, unsaved input, older host, localization, layout, sender/origin checks, HTTP/HTTPS and CONNECT",
+      )
+      await finish(0)
+      return
+    }
     await settings.executeJavaScript("window.sigmaSettings.get()")
     assert.equal(await settings.executeJavaScript("document.querySelector('#provider').options.length"), 2)
     await settings.executeJavaScript(
@@ -585,6 +720,10 @@ async function main() {
       assert.equal(await settings.executeJavaScript("document.documentElement.lang"), language.lang)
       assert.equal(await settings.executeJavaScript("document.title"), language.title)
       assert.equal(await settings.executeJavaScript("document.querySelector('h1').textContent"), language.title)
+      assert.equal(
+        await settings.executeJavaScript("document.querySelector('#proxy-title').textContent"),
+        language.locale === "zh" ? "网络代理" : "Network proxy",
+      )
       assert.deepEqual(
         await settings.executeJavaScript(
           "['#search-title', '#save', '#retry', '[data-copy=searchEffective]', '[data-copy=searchFile]', '[data-copy=searchSource]', '#close', '#opencode'].map(selector => document.querySelector(selector).textContent)",
@@ -799,9 +938,17 @@ async function main() {
       () => rogue.webContents.executeJavaScript("window.sigmaSettings.set('exa')"),
       /Invalid desktop tab sender/,
     )
+    await assert.rejects(
+      () => rogue.webContents.executeJavaScript("window.sigmaSettings.setProxy({mode:'direct'})"),
+      /Invalid desktop tab sender/,
+    )
     rogue.destroy()
     await settings.loadURL("data:text/html,<body>Untrusted settings</body>")
     await assert.rejects(() => settings.executeJavaScript("window.sigmaSettings.get()"), /Invalid settings origin/)
+    await assert.rejects(
+      () => settings.executeJavaScript("window.sigmaSettings.setProxy({mode:'direct'})"),
+      /Invalid settings origin/,
+    )
     await first.shell.active().loadURL("data:text/html,<body>Untrusted</body>")
     await assert.rejects(
       () => first.shell.active().executeJavaScript("window.api.awaitInitialization()"),
@@ -875,6 +1022,50 @@ async function main() {
     server.closeAllConnections()
     server.close()
     app.exit(code)
+  }
+}
+
+async function verifyProxyNetwork() {
+  const cert = await readFile(join(directory, "proxy-cert.pem"), "utf8")
+  const fixture = await proxyFixture({ cert, key: await readFile(join(directory, "proxy-key.pem"), "utf8") })
+
+  try {
+    for (const url of [fixture.httpProxy, fixture.httpsProxy]) {
+      const browser = session.fromPartition(`proxy-${randomBytes(8).toString("hex")}`)
+      browser.setCertificateVerifyProc((request, callback) =>
+        callback(request.certificate.data.trim() === cert.trim() ? 0 : -3),
+      )
+      const settings = { mode: "manual", url, bypass: "" } as const
+      const prepare = createSessionProxy(getSessionProxyConfig(settings, getProxyEnvironment(settings, {})))
+      await prepare(browser)
+      const view = new WebContentsView({ webPreferences: { session: browser, sandbox: true, contextIsolation: true } })
+
+      try {
+        for (const origin of [fixture.httpTarget, fixture.httpsTarget]) {
+          assert.equal(await (await browser.fetch(origin + "/session")).text(), "/session")
+          await view.webContents.loadURL(origin + "/view")
+          assert.equal(await view.webContents.executeJavaScript("document.body.textContent"), "/view")
+        }
+        const count = fixture.requests.length
+        assert.equal(await (await browser.fetch(fixture.local + "/local")).text(), "/local")
+        assert.equal(fixture.requests.length, count)
+        await browser.setProxy({ mode: "direct" })
+        await browser.closeAllConnections()
+      } finally {
+        view.webContents.close()
+      }
+    }
+    await fixture.stopHttpProxy()
+    const browser = session.fromPartition(`proxy-failure-${randomBytes(8).toString("hex")}`)
+    const settings = { mode: "manual", url: fixture.httpProxy, bypass: "" } as const
+    await browser.setProxy(getSessionProxyConfig(settings, getProxyEnvironment(settings, {})))
+    await assert.rejects(browser.fetch(fixture.httpTarget + "/unreachable"))
+    assert.equal(await (await browser.fetch(fixture.local + "/repair")).text(), "/repair")
+    console.info(
+      "Electron HTTP/HTTPS proxies: session fetch, web views, CONNECT, loopback bypass and failure recovery passed",
+    )
+  } finally {
+    await fixture.close()
   }
 }
 

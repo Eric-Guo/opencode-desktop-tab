@@ -69,6 +69,17 @@ const extension: DesktopExtension = {
   createWindow: createWindow,
   ipc(host) {
     return {
+      "desktop-tabs-proxy": async (event, action, value) => {
+        requireClient(event, "settings")
+
+        if (action !== "get" && action !== "set" && action !== "restart") throw new Error("Invalid proxy action")
+        if (!host.proxy) return null
+        if (action === "restart") return host.proxy.restart()
+        const result = action === "get" ? await host.proxy.get() : await host.proxy.set(value)
+        requireClient(event, "settings")
+
+        return result
+      },
       "desktop-tabs-settings": async (event, provider) => {
         const client = requireClient(event, "settings")
         if (provider === "locale") return client.locale?.()
@@ -318,7 +329,10 @@ function createSite(
     if (main && isExternalTabURL(tab, url)) save(url)
   })
   void restoreSession(tab.partition, host.storage, host.log)
-    .then(() => {
+    .then(async () => {
+      if (view.webContents.isDestroyed()) return
+      await host.prepareNetwork?.(view.webContents)
+
       if (!view.webContents.isDestroyed())
         return view.webContents.loadURL(saved && isExternalTabURL(tab, saved) ? saved : tab.url)
     })

@@ -204,7 +204,7 @@ Tests cover configuration, view lifetimes, site policy, SSO behavior, and actual
 
 ## SigmaAgents settings
 
-The sidebar settings control opens a bundled SigmaAgents page with a search-provider selector.
+The sidebar settings control opens a bundled SigmaAgents page with search-provider and network-proxy settings.
 Its OpenCode settings button opens the primary renderer's existing settings. On older API 1 hosts
 without the optional `createPanel` capability, the sidebar continues to open OpenCode settings.
 
@@ -227,6 +227,31 @@ Opening or saving this page does not call credential APIs or send a search.
 The existing Kimi-to-Exa request fallback remains in place. No DeepSeek search integration is added.
 Release the host, server, and extension changes together; a server without the expanded config
 patch and `target=user` support shows a retryable settings error.
+
+Network proxy settings use the optional host API 1 `proxy` capability and are stored in the desktop
+host's SQLite database. **Default** retains environment proxy variables (or system settings for
+Electron when those variables are absent). **Manual** uses one `http://` or `https://` proxy for
+desktop requests and the managed local server, including HTTPS destinations through HTTP CONNECT.
+**Direct** disables inherited proxies. Proxy authentication and SOCKS5 input are not supported.
+The optional bypass list accepts comma-separated hosts, IP addresses, and domain suffixes such as
+`.example.com`. Localhost, `127.0.0.1`, and `::1` always bypass the proxy.
+
+Save does not change active connections. Restart now, or a later quit and reopen, applies the saved
+configuration and replaces the managed local server once, requesting terminal handoff. This can
+interrupt active work. Reconnecting an event stream does not restart the service. Remote servers
+and independently launched CLI processes do not read this desktop preference; child tools inherit
+the service's proxy environment and honor it according to their own proxy support. The proxy form
+works while the service is unavailable and preserves unsaved input when focus returns. Older hosts
+without the capability show an unavailable message while keeping search settings usable.
+
+The host prepares each Electron session before its first navigation through `prepareNetwork`;
+extensions must await this callback before loading external views. The isolated settings preload
+exposes only proxy get/save/restart operations, with the same sender and origin checks as search
+settings. Run `bun run test:electron --proxy` for the focused proxy fixture without native screenshot
+or image-saving checks. Chinese terminology was cross-checked against
+[Firefox connection settings](https://github.com/mozilla-l10n/firefox-l10n/blob/main/zh-CN/browser/browser/preferences/connection.ftl)
+and [VS Code](https://github.com/microsoft/vscode-loc/blob/main/i18n/vscode-language-pack-zh-hans/translations/main.i18n.json);
+HTTP, HTTPS, URL, and SOCKS5 remain protocol names.
 
 The Electron fixture builds the real desktop renderer and preloads from the host's production
 Electron Vite configuration instead of compiling each preload entry with Bun. Shared imports must remain inline because the Electron sandbox

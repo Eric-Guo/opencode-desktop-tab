@@ -59,7 +59,8 @@
         flex-wrap: wrap;
       }
       button,
-      select {
+      select,
+      input {
         font: inherit;
         padding: 9px 14px;
         min-height: 40px;
@@ -77,12 +78,14 @@
         cursor: pointer;
       }
       button:disabled,
-      select:disabled {
+      select:disabled,
+      input:disabled {
         opacity: 0.55;
         cursor: default;
       }
       button:focus-visible,
-      select:focus-visible {
+      select:focus-visible,
+      input:focus-visible {
         outline: 2px solid #548bf5;
         outline-offset: 3px;
       }
@@ -91,7 +94,22 @@
         color: #fff;
         border-color: #315fc1;
       }
-      #status {
+      .proxy-field {
+        display: grid;
+        gap: 6px;
+        margin: 16px 0;
+      }
+      .proxy-field input {
+        min-width: 0;
+        width: 100%;
+      }
+      .proxy-field p {
+        margin: 0;
+        font-size: 12px;
+        opacity: 0.8;
+      }
+      #status,
+      #proxy-status {
         min-height: 22px;
       }
       dl {
@@ -154,6 +172,50 @@
         </dl>
         <p data-copy="searchCredentialNote"></p>
       </section>
+      <section aria-labelledby="proxy-title">
+        <h2 id="proxy-title" data-copy="proxyTitle"></h2>
+        <p data-copy="proxyDescription"></p>
+        <div class="proxy-field">
+          <label for="proxy-mode" data-copy="proxyMode"></label>
+          <select id="proxy-mode" disabled>
+            <option value="default" data-copy="proxyDefault"></option>
+            <option value="manual" data-copy="proxyManual"></option>
+            <option value="direct" data-copy="proxyDirect"></option>
+          </select>
+        </div>
+        <div class="proxy-field">
+          <label for="proxy-url" data-copy="proxyUrl"></label>
+          <input
+            id="proxy-url"
+            type="url"
+            autocomplete="off"
+            spellcheck="false"
+            aria-describedby="proxy-url-hint"
+            data-copy-placeholder="proxyUrlPlaceholder"
+            disabled
+          />
+          <p id="proxy-url-hint" data-copy="proxyUrlHint"></p>
+        </div>
+        <div class="proxy-field">
+          <label for="proxy-bypass" data-copy="proxyBypass"></label>
+          <input
+            id="proxy-bypass"
+            autocomplete="off"
+            spellcheck="false"
+            aria-describedby="proxy-bypass-hint"
+            data-copy-placeholder="proxyBypassPlaceholder"
+            disabled
+          />
+          <p id="proxy-bypass-hint" data-copy="proxyBypassHint"></p>
+        </div>
+        <div class="controls">
+          <button id="proxy-save" data-copy="proxySave" disabled></button>
+          <button id="proxy-retry" data-copy="retry"></button>
+          <button id="proxy-restart" data-copy="proxyRestart" hidden></button>
+        </div>
+        <p id="proxy-status" role="status" aria-live="polite"></p>
+        <p data-copy="proxyRestartNote"></p>
+      </section>
       <footer><button id="opencode" data-copy="openCodeSettings"></button></footer>
     </main>
     <script>
@@ -187,13 +249,7 @@
         provider.disabled = save.disabled = retry.disabled = true
         status.textContent = selected === undefined ? copy.searchLoading : copy.searchSaving
         try {
-          const language = await api.language()
-          copy = language.copy
-          document.documentElement.lang = language.locale === "zh" ? "zh-Hans" : "en"
-          document.title = copy.sigmaSettings
-          document.querySelectorAll("[data-copy]").forEach((element) => {
-            element.textContent = copy[element.dataset.copy]
-          })
+          await localize()
           status.textContent = selected === undefined ? copy.searchLoading : copy.searchSaving
           const settings = selected === undefined ? await api.get() : await api.set(selected)
           const available = render(settings)
@@ -213,6 +269,105 @@
           retry.disabled = false
         }
       }
+      const proxyMode = document.getElementById("proxy-mode")
+      const proxyUrl = document.getElementById("proxy-url")
+      const proxyBypass = document.getElementById("proxy-bypass")
+      const proxySave = document.getElementById("proxy-save")
+      const proxyRetry = document.getElementById("proxy-retry")
+      const proxyRestart = document.getElementById("proxy-restart")
+      const proxyStatus = document.getElementById("proxy-status")
+      let proxyBusy = false
+      let proxyDirty = false
+      let proxyAvailable = false
+      let proxyMessage = ""
+      function proxyControls() {
+        proxyMode.disabled = proxyBusy || !proxyAvailable
+        proxyUrl.disabled = proxyBypass.disabled = proxyBusy || !proxyAvailable || proxyMode.value !== "manual"
+        proxySave.disabled =
+          proxyBusy || !proxyAvailable || !proxyDirty || (proxyMode.value === "manual" && !proxyUrl.value.trim())
+        proxyRetry.disabled = proxyBusy || proxyDirty
+        proxyRestart.disabled = proxyBusy || proxyDirty
+      }
+      function proxyMessageText(key) {
+        proxyMessage = key
+        proxyStatus.textContent = key ? copy[key] : ""
+      }
+      async function localize() {
+        const language = await api.language()
+        copy = language.copy
+        document.documentElement.lang = language.locale === "zh" ? "zh-Hans" : "en"
+        document.title = copy.sigmaSettings
+        document.querySelectorAll("[data-copy]").forEach((element) => {
+          element.textContent = copy[element.dataset.copy]
+        })
+        document.querySelectorAll("[data-copy-placeholder]").forEach((element) => {
+          element.placeholder = copy[element.dataset.copyPlaceholder]
+        })
+        proxyMessageText(proxyMessage)
+      }
+      async function loadProxy(update = false) {
+        if (proxyBusy || (!update && proxyDirty)) return
+        proxyBusy = true
+        proxyControls()
+        proxyMessageText(update ? "proxySaving" : "proxyLoading")
+        try {
+          await localize()
+          const result = update
+            ? await api.setProxy(
+                proxyMode.value === "manual"
+                  ? { mode: "manual", url: proxyUrl.value, bypass: proxyBypass.value }
+                  : { mode: proxyMode.value },
+              )
+            : await api.getProxy()
+          if (result === null) {
+            proxyAvailable = false
+            proxyMessageText("proxyUnavailable")
+            return
+          }
+          if (update && !result.ok) {
+            proxyMessageText(result.error === "invalid" ? "proxyInvalid" : "proxyFailed")
+            return
+          }
+          const value = update ? result.value : result
+          proxyAvailable = true
+          proxyDirty = false
+          proxyMode.value = value.settings.mode
+          proxyUrl.value = value.settings.mode === "manual" ? value.settings.url : ""
+          proxyBypass.value = value.settings.mode === "manual" ? value.settings.bypass : ""
+          proxyRestart.hidden = !value.restartRequired
+          proxyMessageText(value.restartRequired ? "proxyPending" : update ? "proxySaved" : "")
+        } catch {
+          proxyMessageText("proxyFailed")
+        } finally {
+          proxyBusy = false
+          proxyControls()
+        }
+      }
+      ;[proxyMode, proxyUrl, proxyBypass].forEach((element) =>
+        element.addEventListener("input", () => {
+          proxyDirty = true
+          proxyMessageText("")
+          proxyControls()
+        }),
+      )
+      proxySave.addEventListener("click", () => {
+        if (proxyMode.value === "manual" && !proxyUrl.reportValidity()) return
+        loadProxy(true)
+      })
+      proxyRetry.addEventListener("click", () => loadProxy())
+      proxyRestart.addEventListener("click", async () => {
+        if (proxyBusy || proxyDirty) return
+        proxyBusy = true
+        proxyControls()
+        proxyMessageText("proxyRestarting")
+        try {
+          await api.restart()
+        } catch {
+          proxyBusy = false
+          proxyMessageText("proxyFailed")
+          proxyControls()
+        }
+      })
       provider.addEventListener("change", () => {
         save.disabled = !provider.value
       })
@@ -220,8 +375,12 @@
       retry.addEventListener("click", () => load())
       document.getElementById("opencode").addEventListener("click", () => api.openCode())
       document.getElementById("close").addEventListener("click", () => api.close())
-      window.addEventListener("focus", () => load())
+      window.addEventListener("focus", () => {
+        load()
+        loadProxy()
+      })
       load()
+      loadProxy()
     </script>
   </body>
 </html>
