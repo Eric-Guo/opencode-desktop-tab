@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { randomBytes } from "node:crypto"
 import { createServer } from "node:http"
-import { app, BrowserWindow, WebContentsView, ipcMain, Menu, dialog, nativeImage } from "electron"
+import { app, BrowserWindow, WebContentsView, ipcMain, Menu, dialog, nativeImage, webContents } from "electron"
 import type { BaseWindow, ContextMenuParams, MessageBoxOptions, SaveDialogOptions, WebContents } from "electron"
 import { join } from "node:path"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
@@ -32,9 +32,10 @@ registerRendererScheme()
 async function main() {
   console.info("Electron fixture process", { pid: process.pid, executable: process.execPath, profile: directory })
   if (screenshots) await mkdir(screenshots, { recursive: true })
+  let finishing: Promise<void> | undefined
   const timeout = setTimeout(() => {
     console.error("Electron smoke timed out")
-    app.exit(1)
+    void finish(1)
   }, 60000)
   let selected = "searchkimi"
   const changes: string[] = []
@@ -291,7 +292,7 @@ async function main() {
         track(view.webContents)
         void loadWebContents(view.webContents, options.html, { devURL: false }).catch((error) => {
           console.error("Production panel load failed", error)
-          app.exit(1)
+          void finish(1)
         })
         return view
       },
@@ -320,7 +321,7 @@ async function main() {
     return { win, shell, bar: contents[0]!, renderers, colors, contents, preloadErrors, saves }
   }
   async function loaded(contents: WebContents) {
-    while (!contents.getURL() || contents.isLoadingMainFrame()) await new Promise((resolve) => setTimeout(resolve, 10))
+    await until(async () => contents.getURL() && !contents.isLoadingMainFrame(), "renderer load")
   }
   try {
     const first = create("first")
@@ -695,7 +696,7 @@ async function main() {
     console.info(
       "Electron fixture: English/Chinese settings, real language picker, loading/saving/success/override/error/empty/retry and narrow/wide layouts passed",
     )
-    first.win.hide()
+    // Keep the window visible: the image-saving checks below send native pointer events.
     await first.bar.executeJavaScript("window.desktopTabs.select('site')")
     await loaded(first.shell.active())
     assert.equal(first.shell.active().getURL(), origin + "/page2")
@@ -834,33 +835,46 @@ async function main() {
     console.log(
       "Electron smoke passed: UI, mixed local/web agents, independent dev/bundled renderers, image saving, release/restore, initialization, multi-window isolation, sender/origin checks, login action, disposal",
     )
-    clearTimeout(timeout)
-    await rendererBridge.dispose()
-    storage.close()
-    database.close()
-    await api.dispose()
-    server.close()
-    app.exit(0)
+    await finish(0)
   } catch (error) {
     console.error(error)
     console.error(
-      await Promise.all(
+      await Promise.allSettled(
         BrowserWindow.getAllWindows().flatMap((win) =>
           win.contentView.children
             .filter((view): view is WebContentsView => view instanceof WebContentsView)
-            .map((view) => view.webContents.executeJavaScript("document.body.innerText.slice(0, 1200)")),
+            .map(async (view) => view.webContents.executeJavaScript("document.body.innerText.slice(0, 1200)")),
         ),
       ),
     )
+    await finish(1)
+  }
+
+  function finish(code: number) {
+    return (finishing ??= cleanup(code))
+  }
+
+  async function cleanup(code: number) {
     clearTimeout(timeout)
     await rendererBridge.dispose()
+    // WebContentsView owns native V8 handles independently of its BrowserWindow. Close every
+    // fixture renderer before quitting, including when a pending smoke assertion times out.
+    await Promise.all(
+      webContents.getAllWebContents().map(
+        (contents) =>
+          new Promise<void>((resolve) => {
+            contents.once("destroyed", resolve)
+            contents.close({ waitForBeforeUnload: false })
+          }),
+      ),
+    )
+    BrowserWindow.getAllWindows().forEach((win) => win.destroy())
     storage.close()
     database.close()
     await api.dispose()
     server.closeAllConnections()
     server.close()
-    BrowserWindow.getAllWindows().forEach((win) => win.destroy())
-    app.exit(1)
+    app.exit(code)
   }
 }
 
