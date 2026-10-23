@@ -12,5 +12,5 @@
     "paths": { "@/*": ["../app/src/*"] },
     "allowSyntheticDefaultImports": true
   },
-  "include": ["src", "test", "scripts"]
+  "include": ["src", "test", "scripts", "renderer.vite.ts"]
 }

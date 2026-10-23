@@ -23,6 +23,7 @@
     "@opencode/schema": "workspace:*",
     "@types/bun": "1.4.0",
     "@types/node": "24.12.2",
-    "@typescript/native": "catalog:"
+    "@typescript/native": "catalog:",
+    "vite": "8.2.2"
   }
 }

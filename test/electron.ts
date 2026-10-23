@@ -27,6 +27,7 @@ try {
       ...manifest,
       main: join(extensionRoot, manifest.main),
       renderer: join(extensionRoot, manifest.renderer),
+      rendererConfig: join(extensionRoot, manifest.rendererConfig),
       preload: join(extensionRoot, manifest.preload),
       preloads: Object.fromEntries(
         Object.entries(manifest.preloads).map(([name, file]) => [name, join(extensionRoot, file)]),

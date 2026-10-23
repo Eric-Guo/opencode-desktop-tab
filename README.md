@@ -39,7 +39,7 @@ bun test
 bun run test:electron
 ```
 
-`bun dev` starts the existing desktop development workflow with this extension selected. It accepts the desktop script's server options. `bun run build` delegates to desktop's normal prebuild/build with the extension selected. The host prebuild runs each project/script pair in the manifest's `builds` map in order (currently `plm-meeting` → `build:shared`) exactly once, including when invoked directly from `packages/desktop`. It rebuilds missing or stale shared output before compiling Electron. A failed step stops the build. Packaged assets and preloads are copied into desktop's `out` directory and included by the existing Electron packager; the source checkout is not needed at runtime.
+`bun dev` starts the existing desktop development workflow with this extension selected. It accepts the desktop script's server options. `bun run build` delegates to desktop's normal prebuild/build with the extension selected. The manifest's `rendererConfig` adds the agent source entries to the desktop renderer build, including when invoked directly from `packages/desktop`. Desktop, 7777, and PLM Meeting compile together and share dependency chunks and assets. Cybros BI reuses the 7777 entry. Packaged assets and preloads are included in desktop's `out` directory by the existing Electron packager; the source checkouts are not needed at runtime.
 
 The package's `turbo.json` runs this build after the base desktop build. Both builds use the host's CLI staging
 directory and desktop output, so they must run sequentially. This wrapper does not use Turbo caching because its
@@ -70,9 +70,9 @@ RUST_TARGET=x86_64-pc-windows-msvc bun run build && \
 RUST_TARGET=x86_64-pc-windows-msvc bun run package:win -- --x64 --publish never
 ```
 
-For an already prepared sidecar and both renderer bundles, use `OPENCODE_DESKTOP_EXTENSION=../desktop-tab bunx --no-install electron-vite build` to rebuild only Electron assets. To build the base desktop without this checkout, use `OPENCODE_DESKTOP_EXTENSION=none bun run build` from desktop. Set the extension environment variable in your distribution CI for the host build and packaging commands; desktop defaults to no extension.
+For an already prepared sidecar, use `OPENCODE_DESKTOP_EXTENSION=../desktop-tab bunx --no-install electron-vite build` to rebuild Electron and all renderer assets. To build the base desktop without this checkout, use `OPENCODE_DESKTOP_EXTENSION=none bun run build` from desktop. Set the extension environment variable in your distribution CI for the host build and packaging commands; desktop defaults to no extension.
 
-`desktop-extension.json` declares the main, preload, renderer, and asset entry points. Its `sigma-agents` asset points at `../plm-meeting/dist-shared/sigma-agents`, built once with both branch entry points. Its `assets` mapping merges `../plm-meeting/dist-shared/assets` into the desktop renderer's asset directory; identical content-hashed files share one packaged copy, and differing contents at the same path fail the build. The host supplies the common root favicons. The host's prebuild and development preparation read its `builds` map; the API 1 host continues to consume the existing entry points and `assets` map. A distribution without bundled local agents can remove both shared asset mappings and the build entry. `ELECTRON_7777_RENDERER_URL` still selects its development server; otherwise bundled HTML is used.
+`desktop-extension.json` declares the main, preload, renderer, and asset entry points. The optional `rendererConfig` names a Vite config merged into the host renderer config. This extension's `renderer.vite.ts` adds `sigma-agents/7777.html` and `sigma-agents/plm-meeting.html`, preserves each checkout's `@/` imports and theme preload, and emits all JavaScript, CSS, fonts, workers, and WASM under the host's common `assets/` directory. The host supplies the common public fonts and favicons. This requires a host that supports `rendererConfig`; runtime extension API 1 is unchanged. The host still supports `builds` and prebuilt `assets` for other extensions. Development preparation builds the combined renderer once so local tabs can load bundled HTML without separate dev servers. `ELECTRON_7777_RENDERER_URL` selects the 7777 development server for both 7777 and Cybros BI.
 
 ## Configuring web and local agents
 
@@ -138,12 +138,13 @@ For an unrelated renderer that cannot join the shared SigmaAgents build, add its
 
 Paths are relative to this extension checkout; each `builds` value names that project's package script. Point the tab's `html` at `my-renderer/index.html`. A second agent that reuses an existing bundle needs only its tab configuration, with no additional build entry. Web tabs need no renderer build or packaged asset entry.
 
-The distribution's `7777` and `plm-meeting` tabs retain the source code from their respective branches, compiled
-in one Vite build. Keep the `../plm-meeting` → `build:shared` build entry and both the `sigma-agents` and `assets` mappings.
-The tab configuration loads `sigma-agents/7777.html` and `sigma-agents/plm-meeting.html`. Shared libraries, fonts,
-and other identical assets are emitted once. Fonts, images, and WASM shared with the desktop renderer also use
-the common `assets/` directory. Release the updated `thape-config` with the executable so both tab
-paths match the packaged entries. Each checkout can still build its standalone `dist/index.html` independently.
+The distribution's `7777` and `cybros-bi` tabs use the `7777` checkout on `main`, including its ECharts display.
+The `plm-meeting` tab retains its own branch's meeting UI. The tab configuration loads `sigma-agents/7777.html`
+and `sigma-agents/plm-meeting.html`. Both entries compile together with the desktop renderer, so their shared
+libraries and assets have one packaged copy. Cybros BI has independent session and draft storage keys and
+loads `agents/cybros-bi.md`, which owns the `cybros-mcp` skill previously assigned to XiaoTian.
+Release the updated `thape-config` with the executable so the tabs match the packaged entries.
+Each checkout can still build its standalone `dist/index.html` independently.
 Use `ELECTRON_7777_RENDERER_URL=http://localhost:4777/` and
 `ELECTRON_PLM_MEETING_RENDERER_URL=http://localhost:4778/` for independent hot reload. Agent identity and
 session/draft keys are still supplied separately for each tab.
@@ -160,15 +161,15 @@ For an agent with a different UI branch:
 1. Create a sibling checkout such as `packages/my-agent`, give its package a unique workspace name, and run
    `bun install` from the workspace root. It must provide the shared builder's expected `index.html`,
    `src/entry.tsx`, `public/`, and `public/oc-theme-preload.js` layout. Keep its standalone `dist/` independent.
-2. Add its directory name to the `renderers` list in `packages/plm-meeting/scripts/build-shared.ts`, for example
+2. Add its directory name to the `renderers` list in `packages/desktop-tab/renderer.vite.ts`, for example
    `["7777", "plm-meeting", "my-agent"]`. The directory name becomes `sigma-agents/my-agent.html`. The shared build
-   resolves `@/` imports against their source checkout and compiles all entries together so dependencies can be shared.
-   It uses `plm-meeting/vite.config.ts`; integrate any new Vite plugin or worker requirements there rather than
+   resolves `@/` imports against their source checkout and compiles all entries with desktop so dependencies can be shared.
+   It uses the host Vite plugins; integrate any extra plugin or worker requirements into the extension's renderer config rather than
    assuming the new checkout's own Vite config will be loaded.
-3. Keep the one `../plm-meeting` → `build:shared` manifest build and the existing `sigma-agents` and `assets` mappings.
+3. Keep the `rendererConfig` manifest entry.
    Do not add `my-agent/dist` as another packaged directory. All compiled chunks, fonts, images, workers, and WASM
-   belong in the common `assets/` output. Public files with the same path must have identical contents; namespace
-   agent-specific public files. New public files also need an appropriate manifest mapping into the desktop renderer,
+   belong in the common `assets/` output. The host supplies the common public files; namespace
+   agent-specific public files. New public files need an appropriate manifest mapping into the desktop renderer,
    or should be imported from source so Vite emits them into `assets/`. The host already supplies the common favicons.
 4. Add the tab to `thape-config/sigmaagents.jsonc` with `"type": "local"`, `"html": "sigma-agents/my-agent.html"`,
    `"devHtml": "index.html"`, a unique `id`/`localAgent`, and unique session, directory, and draft storage keys.
@@ -181,8 +182,9 @@ For an agent with a different UI branch:
 6. Release the renderer branches, desktop-tab manifest, desktop changes, and updated `thape-config` together.
    Ensure build machines have every listed checkout before running the normal desktop build and packaging commands.
 
-`bun run build` from `packages/desktop` now performs the shared build automatically whenever this extension is
-selected. `bun run build:shared` from `packages/plm-meeting` remains available for focused renderer iteration.
+`bun run build` from `packages/desktop` compiles the shared renderer graph whenever this extension is selected.
+The sibling checkouts' `build:shared` scripts remain available for agent-only iteration, but their `dist-shared`
+output is no longer packaged by this extension.
 
 ## Compatibility
 

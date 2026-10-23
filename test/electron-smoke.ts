@@ -154,7 +154,7 @@ async function main() {
   process.env.ELECTRON_7777_RENDERER_URL = origin + "/legacy/"
   process.env.ELECTRON_PLM_MEETING_RENDERER_URL = origin + "/meeting/"
   delete process.env.ELECTRON_LOCAL_TWO_RENDERER_URL
-  await mkdir(join(rendererRoot, "sigma-agents"))
+  await mkdir(join(rendererRoot, "sigma-agents"), { recursive: true })
   await writeFile(
     join(rendererRoot, "sigma-agents/7777.html"),
     "<!doctype html><title>7777</title><body>Main agent</body>",
