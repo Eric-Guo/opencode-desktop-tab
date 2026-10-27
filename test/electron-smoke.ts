@@ -8,6 +8,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import type { DesktopWindowHost, DesktopProxyHost } from "@opencode/desktop/extension"
 import extension from "../src/main/index"
 import { createPanel } from "../../desktop/src/main/windows/panel"
+import { getContentView, getPrimaryWebContents, setWindowExtension } from "../../desktop/src/main/windows/content"
+import { createEmbeds } from "../../desktop/src/main/plugin/embeds"
+import { createLifecycle } from "../../desktop/src/main/plugin/lifecycle"
 import { saveImageAs } from "../../desktop/src/main/files/image"
 import { loadWebContents, registerRendererProtocol } from "../../desktop/src/main/windows/protocol"
 import { registerRendererScheme } from "../../desktop/src/main/windows/scheme"
@@ -249,7 +252,7 @@ async function main() {
     proxy: proxyHost as DesktopProxyHost | undefined,
   }
   Object.entries(extension.ipc!(settingsHost)).forEach(([channel, handler]) => ipcMain.handle(channel, handler))
-  ipcMain.handle("desktop-window-snapshot", () => ({ storage: {}, extensions: rendererBridge.extensions }))
+  ipcMain.handle("desktop-window-snapshot", () => ({ storage: {}, plugins: rendererBridge.plugins }))
   const commands: string[] = []
   function create(id: string) {
     const win = new BrowserWindow({
@@ -336,6 +339,7 @@ async function main() {
       },
       log: (message, error) => console.error(message, error),
     })
+    setWindowExtension(win, shell)
     return { win, shell, bar: contents[0]!, renderers, colors, contents, preloadErrors, saves }
   }
   async function loaded(contents: WebContents) {
@@ -362,6 +366,7 @@ async function main() {
     assert.equal(renderer.getBounds().x, 0)
     assert.equal(first.shell.contentView!.getBounds().x, 80)
     assert.equal(first.shell.contentView!.getVisible(), true)
+    await verifyPluginEmbed(first.win)
     assert.deepEqual(
       await first.bar.executeJavaScript("[...document.querySelectorAll('#tabs button')].map(button => button.title)"),
       ["OpenCode", "Site", "Other", "7777", "PLM Meeting", "Local Two"],
@@ -987,11 +992,13 @@ async function main() {
     console.error(error)
     console.error(
       await Promise.allSettled(
-        BrowserWindow.getAllWindows().flatMap((win) =>
-          win.contentView.children
-            .filter((view): view is WebContentsView => view instanceof WebContentsView)
-            .map(async (view) => view.webContents.executeJavaScript("document.body.innerText.slice(0, 1200)")),
-        ),
+        webContents
+          .getAllWebContents()
+          .filter((contents) => !contents.isDestroyed() && contents.getURL())
+          .map(async (contents) => ({
+            url: contents.getURL(),
+            text: await contents.executeJavaScript("document.body.innerText.slice(0, 1200)"),
+          })),
       ),
     )
     await finish(1)
@@ -1276,6 +1283,57 @@ async function verifyImageSaving(contents: WebContents, win: BrowserWindow, save
     await contents.executeJavaScript('document.getElementById("save-image-fixture")?.remove()')
     await contents.executeJavaScript(`URL.revokeObjectURL(${JSON.stringify(blob)})`)
   }
+}
+
+async function verifyPluginEmbed(win: BrowserWindow) {
+  const embeds = createEmbeds()
+  const view = new WebContentsView()
+  const parent = getContentView(win)
+  const contents = getPrimaryWebContents(win)
+  const zoom = contents.getZoomFactor()
+  const children = parent.children.length
+  const lifecycle = createLifecycle({
+    enabled: () => true,
+    changed: () => {},
+    log: console.error,
+    loader: () => async () => (owner) => ({
+      ready: Promise.resolve(),
+      setup: () => {
+        const embed = embeds.create(owner, view, win)
+        owner.contribute(() => embeds.releaseOwner(owner))
+        embed.show(true)
+        contents.setZoomFactor(2)
+        const { width, height } = parent.getBounds()
+
+        // Follow a real content resize; ignore the renderer's sub-zoom rounding difference.
+        for (const difference of [40, 2]) {
+          embeds.layout(win.id, embed.id, {
+            visible: true,
+            viewport: { width: width - difference, height },
+            bounds: { x: 100, y: 20, width: width - difference - 116, height: 100 },
+          })
+          assert.deepEqual(view.getBounds(), {
+            x: 100,
+            y: 20,
+            width: width - 116 - (difference === 2 ? 2 : 0),
+            height: 100,
+          })
+        }
+        assert.equal(view.getVisible(), true)
+        assert(parent.children.includes(view), "plugin panes must belong to the primary content container")
+        assert.equal(parent.children.length, children + 3)
+      },
+    }),
+  })
+  try {
+    await lifecycle.activate("fixture-embed")
+    assert.equal(lifecycle.failure("fixture-embed"), undefined)
+  } finally {
+    await lifecycle.dispose()
+    contents.setZoomFactor(zoom)
+    view.webContents.close()
+  }
+  assert.equal(parent.children.length, children, "plugin disposal removes its pane and corner masks")
 }
 
 async function capture(contents: WebContents) {
