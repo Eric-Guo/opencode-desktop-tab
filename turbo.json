@@ -2,8 +2,8 @@
   "$schema": "https://v2-11-10.turborepo.dev/schema.json",
   "extends": ["//"],
   "tasks": {
-    "build": {
-      "dependsOn": ["@opencode/desktop#build"],
+    "build:extension": {
+      "dependsOn": ["transit"],
       "cache": false
     }
   }

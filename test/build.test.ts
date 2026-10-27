@@ -66,7 +66,7 @@ process.exit(step === ${JSON.stringify(input.failure)} ? 23 : 0)
 `,
     ),
   ])
-  const child = Bun.spawn([process.execPath, "run", "build"], {
+  const child = Bun.spawn([process.execPath, "run", "build:extension"], {
     cwd: join(directory, "desktop-tab"),
     env: { ...process.env, OPENCODE_DESKTOP_EXTENSION: "none" },
     stdout: "pipe",

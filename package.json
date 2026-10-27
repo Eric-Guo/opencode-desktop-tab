@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test ./src ./test",
     "dev": "OPENCODE_DESKTOP_EXTENSION=../desktop-tab bun --cwd ../desktop dev",
-    "build": "bun scripts/build.ts",
+    "build:extension": "bun scripts/build.ts",
     "test:electron": "bun test/electron.ts"
   },
   "dependencies": {

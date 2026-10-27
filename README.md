@@ -33,17 +33,17 @@ From this directory:
 
 ```sh
 bun dev
-bun run build
+bun run build:extension
 bun typecheck
 bun test
 bun run test:electron
 ```
 
-`bun dev` starts the existing desktop development workflow with this extension selected. It accepts the desktop script's server options. `bun run build` delegates to desktop's normal prebuild/build with the extension selected. The manifest's `rendererConfig` adds the agent source entries to the desktop renderer build, including when invoked directly from `packages/desktop`. Desktop, 7777, and PLM Meeting compile together and share dependency chunks and assets. Cybros BI reuses the 7777 entry. Packaged assets and preloads are included in desktop's `out` directory by the existing Electron packager; the source checkouts are not needed at runtime.
+`bun dev` starts the existing desktop development workflow with this extension selected. It accepts the desktop script's server options. `bun run build:extension` delegates to desktop's normal prebuild/build with the extension selected. The manifest's `rendererConfig` adds the agent source entries to the desktop renderer build, including when invoked directly from `packages/desktop`. Desktop, 7777, and PLM Meeting compile together and share dependency chunks and assets. Cybros BI reuses the 7777 entry. Packaged assets and preloads are included in desktop's `out` directory by the existing Electron packager; the source checkouts are not needed at runtime.
 
-The package's `turbo.json` runs this build after the base desktop build. Both builds use the host's CLI staging
-directory and desktop output, so they must run sequentially. This wrapper does not use Turbo caching because its
-artifacts live in the sibling desktop package; it must rebuild the extension output after the base desktop task.
+The host's normal `build` selects an adjacent `desktop-tab` checkout automatically, so a root `bun turbo build`
+produces the extension-enabled desktop with one desktop build. The explicit `build:extension` wrapper remains
+uncached because its artifacts live in the sibling desktop package.
 
 To start development directly from `packages/desktop`:
 
@@ -51,7 +51,7 @@ To start development directly from `packages/desktop`:
 OPENCODE_DESKTOP_EXTENSION=../desktop-tab bun run dev
 ```
 
-The host's `dev` command rebuilds from source and defaults to the base desktop when the extension is not selected. A previous extension-enabled build does not change that default. An environment variable prefixed to one command applies only to that command; use the prefix again for each host command, or use this package's `dev` and `build` scripts to select the extension automatically.
+The host's `dev` command rebuilds from source and defaults to the base desktop when the extension is not selected. A previous extension-enabled build does not change that default. An environment variable prefixed to one command applies only to that command; use the prefix again for each host command, or use this package's `dev` and `build:extension` scripts to select the extension automatically.
 
 To build and package for macOS from `packages/desktop`:
 
@@ -60,7 +60,7 @@ OPENCODE_DESKTOP_EXTENSION=../desktop-tab bun run build
 OPENCODE_DESKTOP_EXTENSION=../desktop-tab bun run package:mac
 ```
 
-After `bun run build` from this package, you can go directly to the host packaging command above. Keep the same prefix with `package`, `package:win`, or `package:linux`. Packaging consumes desktop's current `out` directory without rebuilding it; setting the variable only at packaging time cannot add the extension to a base desktop build.
+After `bun run build:extension` from this package, you can go directly to the host packaging command above. Keep the same prefix with `package`, `package:win`, or `package:linux`. Packaging consumes desktop's current `out` directory without rebuilding it; setting the variable only at packaging time cannot add the extension to a base desktop build.
 
 If `OPENCODE_DESKTOP_EXTENSION` is already exported to this checkout's absolute path, no per-command prefix or
 separate agent build is needed. From `packages/desktop`, the Windows x64 release commands remain:
@@ -70,7 +70,7 @@ RUST_TARGET=x86_64-pc-windows-msvc bun run build && \
 RUST_TARGET=x86_64-pc-windows-msvc bun run package:win -- --x64 --publish never
 ```
 
-For an already prepared sidecar, use `OPENCODE_DESKTOP_EXTENSION=../desktop-tab bunx --no-install electron-vite build` to rebuild Electron and all renderer assets. To build the base desktop without this checkout, use `OPENCODE_DESKTOP_EXTENSION=none bun run build` from desktop. Set the extension environment variable in your distribution CI for the host build and packaging commands; desktop defaults to no extension.
+For an already prepared sidecar, use `OPENCODE_DESKTOP_EXTENSION=../desktop-tab bunx --no-install electron-vite build` to rebuild Electron and all renderer assets. To build the base desktop, use `OPENCODE_DESKTOP_EXTENSION=none bun run build` from desktop. Set the extension environment variable in your distribution CI for the host build and packaging commands when selecting a different extension.
 
 `desktop-extension.json` declares the main, preload, renderer, and asset entry points. The optional `rendererConfig` names a Vite config merged into the host renderer config. This extension's `renderer.vite.ts` adds `sigma-agents/7777.html` and `sigma-agents/plm-meeting.html`, preserves each checkout's `@/` imports and theme preload, and emits all JavaScript, CSS, fonts, workers, and WASM under the host's common `assets/` directory. The host supplies the common public fonts and favicons. This requires a host that supports `rendererConfig`; runtime extension API 1 is unchanged. The host still supports `builds` and prebuilt `assets` for other extensions. Development preparation builds the combined renderer once so local tabs can load bundled HTML without separate dev servers. `ELECTRON_7777_RENDERER_URL` selects the 7777 development server for both 7777 and Cybros BI.
 
