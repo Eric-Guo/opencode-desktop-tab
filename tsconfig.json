@@ -8,7 +8,7 @@
     "noEmit": true,
     "jsx": "preserve",
     "jsxImportSource": "solid-js",
-    "types": ["bun", "node", "electron"],
+    "types": ["bun", "node", "electron", "vite/client"],
     "paths": { "@/*": ["../app/src/*"] },
     "allowSyntheticDefaultImports": true
   },

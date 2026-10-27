@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import type { DesktopWindowHost, DesktopProxyHost } from "@opencode/desktop/extension"
 import extension from "../src/main/index"
-import { createPanel } from "../../desktop/src/main/windows/panel"
+import { copy } from "../src/shared/copy"
 import { getContentView, getPrimaryWebContents, setWindowExtension } from "../../desktop/src/main/windows/content"
 import { createEmbeds } from "../../desktop/src/main/plugin/embeds"
 import { createLifecycle } from "../../desktop/src/main/plugin/lifecycle"
@@ -299,21 +299,6 @@ async function main() {
         void loadWebContents(view.webContents, options.html, { ...options, devURL: options.devURL ?? false })
         return view
       },
-      createPanel(options) {
-        const view = createPanel(win, {
-          rendererRoot,
-          preloadRoot: directory,
-          preload: options.preload,
-          backgroundColor: "#12121f",
-          openExternal: (url) => commands.push(url),
-        })
-        track(view.webContents)
-        void loadWebContents(view.webContents, options.html, { devURL: false }).catch((error) => {
-          console.error("Production panel load failed", error)
-          void finish(1)
-        })
-        return view
-      },
       trackContents: (value) => {
         value.setBackgroundThrottling(false)
         track(value)
@@ -425,27 +410,33 @@ async function main() {
     const settings = first.shell.active()
     console.info("Electron fixture: settings opened")
     await loaded(settings)
-    assert.equal(settings.getURL(), "oc://renderer/desktop-tab/settings.html")
-    assert.equal(await settings.executeJavaScript("document.querySelector('h1').textContent"), "SigmaAgents settings")
-    assert.equal(await settings.executeJavaScript("typeof window.electron"), "undefined")
-    assert.equal(await settings.executeJavaScript("typeof window.desktopTabAccount"), "undefined")
-    assert.deepEqual(extension.rendererData!(settings), {})
+    assert.equal(settings, first.shell.primary)
+    assert.equal(first.shell.contentView!.getVisible(), true)
     await until(
-      () => settings.executeJavaScript("!document.querySelector('#proxy-mode').disabled"),
+      () =>
+        settings.executeJavaScript("Boolean(document.querySelector('[data-testid=settings-screen] .sigma-settings'))"),
+      "SigmaAgents page inside original OpenCode settings",
+    )
+    assert.equal(
+      await settings.executeJavaScript("document.querySelector('.settings-tab-title').textContent"),
+      "SigmaAgents settings",
+    )
+    await until(
+      () => settings.executeJavaScript("!(document.querySelector('#proxy-mode')?.disabled ?? true)"),
       "proxy settings loaded",
     )
     failure = true
     await settings.executeJavaScript(`
       document.querySelector('#proxy-mode').value = 'manual';
-      document.querySelector('#proxy-mode').dispatchEvent(new Event('input'));
+      document.querySelector('#proxy-mode').dispatchEvent(new Event('input', {bubbles:true}));
       document.querySelector('#proxy-url').value = 'http://127.0.0.1:7890';
-      document.querySelector('#proxy-url').dispatchEvent(new Event('input'));
+      document.querySelector('#proxy-url').dispatchEvent(new Event('input', {bubbles:true}));
       window.dispatchEvent(new Event('focus'));
     `)
     await until(
       () =>
         settings.executeJavaScript(
-          "document.querySelector('#status').textContent === window.sigmaSettings.copy.searchFailed",
+          `document.querySelector('#status')?.textContent === ${JSON.stringify(copy.searchFailed)}`,
         ),
       "server failure with unsaved proxy input",
     )
@@ -457,7 +448,7 @@ async function main() {
     await until(
       () =>
         settings.executeJavaScript(
-          "!document.querySelector('#proxy-restart').hidden && !document.querySelector('#proxy-restart').disabled",
+          "!(document.querySelector('#proxy-restart')?.hidden ?? true) && !document.querySelector('#proxy-restart').disabled",
         ),
       "proxy saved without service",
     )
@@ -467,10 +458,10 @@ async function main() {
     await settings.executeJavaScript("window.sigmaSettings.restart()")
     assert.equal(restarts, 1)
     // The fixture records relaunch instead of quitting; reopening exercises the saved form.
-    await settings.executeJavaScript("window.sigmaSettings.close()")
+    await settings.executeJavaScript("document.querySelector('.settings-back').click()")
     await first.bar.executeJavaScript("document.querySelector('#settings').click()")
     await until(
-      () => settings.executeJavaScript("document.querySelector('#proxy-url').value === 'http://127.0.0.1:7890'"),
+      () => settings.executeJavaScript("document.querySelector('#proxy-url')?.value === 'http://127.0.0.1:7890'"),
       "saved proxy reopens",
     )
     assert.deepEqual(
@@ -484,47 +475,25 @@ async function main() {
     await until(
       () =>
         settings.executeJavaScript(
-          "document.querySelector('#proxy-status').textContent === window.sigmaSettings.copy.proxyUnavailable",
+          `document.querySelector('#proxy-status').textContent === ${JSON.stringify(copy.proxyUnavailable)}`,
         ),
       "older host proxy fallback",
     )
     settingsHost.proxy = proxyHost
     await settings.executeJavaScript(
-      "window.sigmaSettings.setProxy({mode:'default'}); document.querySelector('#proxy-retry').click()",
+      "window.sigmaSettings.setProxy({mode:'default'}).then(() => document.querySelector('#proxy-retry').click())",
     )
     failure = false
     await settings.executeJavaScript("document.querySelector('#retry').click()")
     await until(
-      () => settings.executeJavaScript("!document.querySelector('#save').disabled"),
+      () => settings.executeJavaScript("!(document.querySelector('#save')?.disabled ?? true)"),
       "search settings recovered",
     )
     if (process.env.DESKTOP_TAB_TEST_PROXY_ONLY === "1") {
       first.win.show()
-      for (const language of [
-        { locale: "zh", title: "网络代理" },
-        { locale: "en", title: "Network proxy" },
-      ]) {
-        storage.set("opencode.global.dat", "language", JSON.stringify({ locale: language.locale }))
-        await settings.executeJavaScript("window.dispatchEvent(new Event('focus'))")
-        await until(
-          () =>
-            settings.executeJavaScript(
-              `document.querySelector('#proxy-title').textContent === ${JSON.stringify(language.title)}`,
-            ),
-          "localized proxy form",
-        )
-        for (const width of [1000, 420]) {
-          first.win.setSize(width, 700)
-          await until(
-            async () => (await settings.executeJavaScript("innerWidth")) === first.win.getContentBounds().width - 80,
-            "proxy viewport",
-          )
-          assert.equal(await settings.executeJavaScript("document.documentElement.scrollWidth <= innerWidth"), true)
-        }
-      }
       const rogue = new BrowserWindow({
         show: false,
-        webPreferences: { preload: join(directory, "settings.cjs"), sandbox: true, contextIsolation: true },
+        webPreferences: { preload: join(directory, "index.cjs"), sandbox: true, contextIsolation: true },
       })
       await rogue.loadURL(origin)
       await assert.rejects(
@@ -542,7 +511,7 @@ async function main() {
         /Invalid settings origin/,
       )
       console.info(
-        "Proxy Electron smoke passed: durable save/reopen, deferred restart, offline editing, unsaved input, older host, localization, layout, sender/origin checks, HTTP/HTTPS and CONNECT",
+        "Proxy Electron smoke passed: durable save/reopen, deferred restart, offline editing, unsaved input, older host, sender/origin checks, HTTP/HTTPS and CONNECT",
       )
       await finish(0)
       return
@@ -550,13 +519,13 @@ async function main() {
     await settings.executeJavaScript("window.sigmaSettings.get()")
     assert.equal(await settings.executeJavaScript("document.querySelector('#provider').options.length"), 2)
     await settings.executeJavaScript(
-      "document.querySelector('#provider').value = 'exa'; document.querySelector('#save').click()",
+      "document.querySelector('#provider').value = 'exa'; document.querySelector('#provider').dispatchEvent(new Event('change', {bubbles:true})); document.querySelector('#save').click()",
     )
     const deadline = Date.now() + 10000
     while (
       !changes.includes("exa") ||
       !(await settings.executeJavaScript(
-        "document.querySelector('#status').textContent === window.sigmaSettings.copy.searchSaved",
+        `document.querySelector('#status')?.textContent === ${JSON.stringify(copy.searchSaved)}`,
       ))
     ) {
       if (Date.now() > deadline) throw new Error("Settings save timed out")
@@ -574,7 +543,7 @@ async function main() {
     await until(
       () =>
         settings.executeJavaScript(
-          "document.querySelector('#status').textContent === window.sigmaSettings.copy.searchOverridden",
+          `document.querySelector('#status')?.textContent === ${JSON.stringify(copy.searchOverridden)}`,
         ),
       "real higher-priority override warning",
     )
@@ -585,7 +554,7 @@ async function main() {
     await until(
       () =>
         settings.executeJavaScript(
-          "document.querySelector('#effective').textContent === 'exa' && !document.querySelector('#status').textContent",
+          "document.querySelector('#effective').textContent === 'exa' && !document.querySelector('#status')?.textContent",
         ),
       "saved selection after removing fixture override",
     )
@@ -600,20 +569,48 @@ async function main() {
       () => settings.executeJavaScript("fetch('http://127.0.0.1:1/api/config')"),
       /fetch|Content Security/i,
     )
-    await settings.executeJavaScript("window.sigmaSettings.openCode()")
+    await settings.executeJavaScript("document.querySelector('button[data-value=general]').click()")
     assert.equal(first.shell.active(), first.shell.primary)
     assert.equal(first.shell.contentView!.getVisible(), true)
     assert(site.isDestroyed())
-    assert.deepEqual(commands, ["settings.open"])
+    assert(commands.every((command) => command === "sigmaagents.settings"))
     const originalSettings = () =>
       first.shell.primary.executeJavaScript(
-        "Boolean(document.querySelector('[data-testid=settings-screen]')?.checkVisibility() && document.querySelector('[data-testid=settings-screen]').innerText.includes('General'))",
+        "Boolean(document.querySelector('[data-testid=settings-screen]')?.checkVisibility() && document.querySelector('[data-action=settings-language]'))",
       )
     await until(originalSettings, "original OpenCode settings content")
     const screenshot = await capture(first.shell.primary)
     assert.equal(screenshot.isEmpty(), false)
     if (screenshots) await writeFile(join(screenshots, "opencode-settings.png"), screenshot.toPNG())
     console.info("Electron fixture: original OpenCode settings rendered through production IPC")
+    await settings.executeJavaScript(`{
+      const input = document.querySelector('.settings-search input');
+      input.value = 'Network proxy';
+      input.dispatchEvent(new Event('input', {bubbles:true}));
+    }`)
+    await until(
+      () => settings.executeJavaScript("Boolean(document.querySelector('[data-setting-target=sigma-proxy]'))"),
+      "SigmaAgents proxy indexed by original settings search",
+    )
+    await settings.executeJavaScript("document.querySelector('[data-setting-target=sigma-proxy]').click()")
+    await until(
+      () =>
+        settings.executeJavaScript(
+          "Boolean(document.querySelector('.sigma-settings') && document.querySelector('.settings-panel:not([hidden])').scrollTop > 0)",
+        ),
+      "settings search reveals the proxy section",
+    )
+    await settings.executeJavaScript(`{
+      const input = document.querySelector('.settings-search input');
+      input.value = '';
+      input.dispatchEvent(new Event('input', {bubbles:true}));
+    }`)
+    await until(
+      () => settings.executeJavaScript("Boolean(document.querySelector('button[data-value=general]'))"),
+      "settings navigation after clearing search",
+    )
+    await settings.executeJavaScript("document.querySelector('button[data-value=general]').click()")
+    await until(originalSettings, "return from settings search")
     for (const tab of ["opencode", "site"]) {
       await first.shell.primary.executeJavaScript(
         "[...document.querySelectorAll('[data-testid=settings-screen] button')].find(button => button.textContent.trim() === 'Back to app').click()",
@@ -630,11 +627,11 @@ async function main() {
       await until(
         () =>
           settings.executeJavaScript(
-            "document.querySelector('#provider').value === 'exa' && !document.querySelector('#save').disabled",
+            "document.querySelector('#provider')?.value === 'exa' && !(document.querySelector('#save')?.disabled ?? true)",
           ),
         "saved SigmaAgents settings",
       )
-      await settings.executeJavaScript("document.querySelector('#opencode').click()")
+      await settings.executeJavaScript("document.querySelector('button[data-value=general]').click()")
       await until(originalSettings, "original OpenCode settings after reopening")
       assert.equal(first.shell.active(), first.shell.primary)
       assert.equal(first.shell.contentView!.getVisible(), true)
@@ -649,7 +646,7 @@ async function main() {
         title: "SigmaAgents 设置",
         description: "选择全局搜索服务提供商。项目配置和托管配置可以覆盖此偏好设置。",
         credentials: "请在 OpenCode 设置中管理搜索凭据。Kimi 搜索请求失败时可能会回退到 Exa。",
-        labels: ["搜索服务提供商", "保存", "重试", "当前提供商", "用户配置", "生效配置", "关闭设置", "OpenCode 设置"],
+        labels: ["搜索服务提供商", "保存", "重试", "当前提供商", "用户配置", "生效配置"],
         loading: "正在加载搜索设置…",
         saving: "正在保存搜索设置…",
         saved: "已保存。新的搜索将使用此偏好设置，除非其他配置将其覆盖。",
@@ -674,8 +671,6 @@ async function main() {
           "Current provider",
           "User configuration",
           "Effective configuration",
-          "Close settings",
-          "OpenCode settings",
         ],
         loading: "Loading search settings…",
         saving: "Saving search settings…",
@@ -712,26 +707,28 @@ async function main() {
       await until(
         () =>
           settings.executeJavaScript(
-            `document.querySelector('#status').textContent === ${JSON.stringify(language.loading)}`,
+            `document.querySelector('#status')?.textContent === ${JSON.stringify(language.loading)}`,
           ),
         "localized loading status after switching the existing language setting",
       )
       loading.resolve()
       pending = undefined
       await until(
-        () => settings.executeJavaScript("!document.querySelector('#save').disabled"),
+        () => settings.executeJavaScript("!(document.querySelector('#save')?.disabled ?? true)"),
         "localized settings loaded",
       )
       assert.equal(await settings.executeJavaScript("document.documentElement.lang"), language.lang)
-      assert.equal(await settings.executeJavaScript("document.title"), language.title)
-      assert.equal(await settings.executeJavaScript("document.querySelector('h1').textContent"), language.title)
+      assert.equal(
+        await settings.executeJavaScript("document.querySelector('.settings-tab-title').textContent"),
+        language.title,
+      )
       assert.equal(
         await settings.executeJavaScript("document.querySelector('#proxy-title').textContent"),
         language.locale === "zh" ? "网络代理" : "Network proxy",
       )
       assert.deepEqual(
         await settings.executeJavaScript(
-          "['#search-title', '#save', '#retry', '[data-copy=searchEffective]', '[data-copy=searchFile]', '[data-copy=searchSource]', '#close', '#opencode'].map(selector => document.querySelector(selector).textContent)",
+          "[document.querySelector('#search-title'),document.querySelector('#save'),document.querySelector('#retry'),...document.querySelectorAll('.sigma-settings dt')].map(element => element.textContent)",
         ),
         language.labels,
       )
@@ -748,7 +745,7 @@ async function main() {
         language.description,
       )
       assert.equal(
-        await settings.executeJavaScript("document.querySelector('[data-copy=searchCredentialNote]').textContent"),
+        await settings.executeJavaScript("document.querySelector('#search-credentials').textContent"),
         language.credentials,
       )
       assert.deepEqual(
@@ -763,7 +760,7 @@ async function main() {
       await until(
         () =>
           settings.executeJavaScript(
-            `document.querySelector('#status').textContent === ${JSON.stringify(language.saving)}`,
+            `document.querySelector('#status')?.textContent === ${JSON.stringify(language.saving)}`,
           ),
         "localized saving status",
       )
@@ -772,7 +769,7 @@ async function main() {
       await until(
         () =>
           settings.executeJavaScript(
-            `document.querySelector('#status').textContent === ${JSON.stringify(language.saved)}`,
+            `document.querySelector('#status')?.textContent === ${JSON.stringify(language.saved)}`,
           ),
         "localized success status",
       )
@@ -785,7 +782,7 @@ async function main() {
       await until(
         () =>
           settings.executeJavaScript(
-            `document.querySelector('#status').textContent === ${JSON.stringify(language.overridden)}`,
+            `document.querySelector('#status')?.textContent === ${JSON.stringify(language.overridden)}`,
           ),
         "localized override warning",
       )
@@ -795,7 +792,7 @@ async function main() {
       await until(
         () =>
           settings.executeJavaScript(
-            `document.querySelector('#status').textContent === ${JSON.stringify(language.failed)}`,
+            `document.querySelector('#status')?.textContent === ${JSON.stringify(language.failed)}`,
           ),
         "localized error status",
       )
@@ -805,15 +802,15 @@ async function main() {
       await until(
         () =>
           settings.executeJavaScript(
-            `document.querySelector('#status').textContent === ${JSON.stringify(language.empty)}`,
+            `document.querySelector('#status')?.textContent === ${JSON.stringify(language.empty)}`,
           ),
         "localized empty status",
       )
-      assert.equal(await settings.executeJavaScript("document.querySelector('#save').disabled"), true)
+      assert.equal(await settings.executeJavaScript("(document.querySelector('#save')?.disabled ?? true)"), true)
       empty = false
       await settings.executeJavaScript("document.querySelector('#retry').click()")
       await until(
-        () => settings.executeJavaScript("!document.querySelector('#save').disabled"),
+        () => settings.executeJavaScript("!(document.querySelector('#save')?.disabled ?? true)"),
         "settings retry recovery",
       )
       for (const width of [1000, 420]) {
@@ -828,7 +825,7 @@ async function main() {
         if (screenshots)
           await writeFile(join(screenshots, `sigma-settings-${language.locale}-${width - 80}.png`), screenshot.toPNG())
       }
-      await settings.executeJavaScript("window.sigmaSettings.openCode()")
+      await settings.executeJavaScript("document.querySelector('button[data-value=general]').click()")
       await until(
         () =>
           first.shell.primary.executeJavaScript(
@@ -880,6 +877,8 @@ async function main() {
     await loaded(local)
     assert(meeting.isDestroyed())
     assert.equal(await local.executeJavaScript("document.title"), "Local Two")
+    for (const call of ["get()", "setProxy({mode:'direct'})", "restart()"])
+      await assert.rejects(() => local.executeJavaScript(`window.sigmaSettings.${call}`), /Invalid desktop tab sender/)
     await verifyImageSaving(local, first.win, first.saves)
     assert.equal(first.renderers.at(-1)!.devURL, false)
     assert.equal(first.colors.at(-1), "#123456")
@@ -936,7 +935,7 @@ async function main() {
     )
     const rogue = new BrowserWindow({
       show: false,
-      webPreferences: { preload: join(directory, "settings.cjs"), sandbox: true, contextIsolation: true },
+      webPreferences: { preload: join(directory, "index.cjs"), sandbox: true, contextIsolation: true },
     })
     await rogue.loadURL(origin)
     await assert.rejects(

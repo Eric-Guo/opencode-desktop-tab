@@ -1,3 +1,4 @@
+import type { DesktopProxySettings, DesktopProxyStatus, DesktopProxyResult } from "@opencode/desktop/extension"
 import type { WebSearch } from "@opencode/schema/websearch"
 
 export type CybrosCurrentUser = { chinese_name: string; clerk_code: string }
@@ -28,4 +29,12 @@ export type SearchSettings = {
   saved: string | false | null
   source: string | null
   file: string
+}
+
+export type SettingsApi = {
+  get(): Promise<SearchSettings>
+  set(provider: string): Promise<SearchSettings>
+  getProxy(): Promise<DesktopProxyStatus | null>
+  setProxy(settings: DesktopProxySettings): Promise<DesktopProxyResult | null>
+  restart(): Promise<void>
 }

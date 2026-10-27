@@ -1,0 +1,58 @@
+.sigma-settings {
+  color: var(--v2-text-text-base);
+  font-size: 13px;
+  line-height: var(--line-height-base);
+
+  p,
+  dt {
+    color: var(--v2-text-text-muted);
+  }
+
+  select,
+  input {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 32px;
+    padding: 6px 10px;
+    border: 1px solid var(--v2-border-border-base);
+    border-radius: 6px;
+    background: var(--v2-background-bg-base);
+    color: var(--v2-text-text-base);
+    font: inherit;
+
+    &:focus-visible {
+      outline: 2px solid var(--v2-border-border-focus);
+      outline-offset: 2px;
+    }
+
+    &:disabled {
+      opacity: 0.5;
+    }
+  }
+
+  dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 16px;
+  }
+
+  dd {
+    overflow-wrap: anywhere;
+  }
+  [role="status"] {
+    min-height: 20px;
+  }
+}
+
+.sigma-settings-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.sigma-settings-field {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 16px;
+}

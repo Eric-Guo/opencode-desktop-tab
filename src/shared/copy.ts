@@ -105,24 +105,4 @@ export const copy = {
   ...en,
 }
 
-export function settingsCopy(locale: string) {
-  return locale === "zh" ? zh : en
-}
-
-export function settingsLocale(raw: string | null, languages: readonly string[]) {
-  // Read the host's existing preference; the isolated settings panel has no language storage of its own.
-  try {
-    const stored: unknown = raw ? JSON.parse(raw) : null
-    if (stored && typeof stored === "object" && "locale" in stored && typeof stored.locale === "string")
-      return stored.locale === "zh" ? "zh" : "en"
-  } catch {
-    // A missing or unreadable preference follows the app's system-language detection.
-  }
-
-  return languages
-    .find((language) => /^(en|zh)/i.test(language))
-    ?.toLowerCase()
-    .startsWith("zh")
-    ? "zh"
-    : "en"
-}
+export const settingsMessages = { en, zh }

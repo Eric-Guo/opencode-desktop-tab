@@ -206,16 +206,22 @@ Tests cover configuration, view lifetimes, site policy, SSO behavior, and actual
 
 ## SigmaAgents settings
 
-The sidebar settings control opens a bundled SigmaAgents page with search-provider and network-proxy settings.
-Its OpenCode settings button opens the primary renderer's existing settings. On older API 1 hosts
-without the optional `createPanel` capability, the sidebar continues to open OpenCode settings.
+The sidebar settings control opens **SigmaAgents settings** inside OpenCode's original settings
+surface. The same page appears in the settings navigation and its search-provider and proxy sections
+are indexed by settings search. Other OpenCode settings remain available in the same surface.
 
-The page uses an isolated, nonpersistent session and its own sandboxed preload. It has no desktop
-RPC bridge or service-credential injection. Its IPC accepts only registered top-level settings
-contents at their initial bundled URL. External sites and navigated settings contents cannot save
-settings. Main uses the existing `websearch.providers`, `config.get`, and
-`experimental.config.update` APIs and returns only provider metadata and search selection/source.
-The IPC never accepts an arbitrary config patch, file path, or HTTP endpoint.
+The build-time renderer extension contributes a GUI `SettingsPage` through the host's optional
+`DesktopRendererExtension.plugins` hook. It uses the upstream GUI plugin lifecycle, translations,
+and the app's theme and font roles. It remains bundled with the desktop distribution; no server
+plugin configuration or installation is needed. Release this extension with a host that supports
+bundled renderer plugins. The base desktop remains unchanged when the extension is absent.
+
+The primary renderer's sandboxed preload exposes narrow search and proxy operations. Main accepts
+these calls only from the registered primary renderer's top-level frame at its initial bundled URL;
+external tabs, other bundled agents, and navigated contents cannot save settings. Main uses the existing
+`websearch.providers`, `config.get`, and `experimental.config.update` APIs and returns only provider
+metadata and search selection/source. The IPC never accepts an arbitrary config patch, file path,
+or HTTP endpoint.
 
 Search choices patch `websearch.provider` in the standard user's `opencode.jsonc` (normally
 `~/.config/opencode/opencode.jsonc`), preserving comments and unrelated fields. They do not write
@@ -247,7 +253,7 @@ works while the service is unavailable and preserves unsaved input when focus re
 without the capability show an unavailable message while keeping search settings usable.
 
 The host prepares each Electron session before its first navigation through `prepareNetwork`;
-extensions must await this callback before loading external views. The isolated settings preload
+extensions must await this callback before loading external views. The primary renderer preload
 exposes only proxy get/save/restart operations, with the same sender and origin checks as search
 settings. Run `bun run test:electron --proxy` for the focused proxy fixture without native screenshot
 or image-saving checks. Chinese terminology was cross-checked against
@@ -259,8 +265,12 @@ The Electron fixture builds the real desktop renderer and preloads from the host
 Electron Vite configuration instead of compiling each preload entry with Bun. Shared imports must remain inline because the Electron sandbox
 cannot load sibling CommonJS chunks. On macOS, the fixture creates a native hidden-titlebar window,
 checks its traffic-light position against the sidebar inset, and clicks the real settings and help
-controls. Bundled pages use the production `oc://renderer` loader and panel factory, including the
-panel's isolated session. The fixture asserts actual SigmaAgents and OpenCode settings content,
+controls. Bundled pages use the production `oc://renderer` loader. The fixture asserts SigmaAgents
+content inside the original OpenCode settings surface,
 including reopening from OpenCode and web tabs, rather than only recording a menu command.
 It uses temporary profiles, fixture-owned native state, and the shared local API harness throughout.
 Set `DESKTOP_TAB_SCREENSHOTS` to an output directory to retain settings screenshots.
+
+Locale selection is owned by the host language context. The Electron fixture’s real language-picker
+coverage now protects English/Chinese settings copy; the standalone locale-parser test was removed
+with the isolated settings page. Existing English and Chinese copy is preserved.

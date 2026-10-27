@@ -15,10 +15,6 @@ try {
     ),
   )
   await cp(new URL("../src/renderer/tabbar.html", import.meta.url), join(directory, "renderer/desktop-tab/tabbar.html"))
-  await cp(
-    new URL("../src/renderer/settings.html", import.meta.url),
-    join(directory, "renderer/desktop-tab/settings.html"),
-  )
   // Keep the production multi-entry pipeline: independent Bun builds hide shared-chunk failures in sandboxed preloads.
   const extensionRoot = fileURLToPath(new URL("../", import.meta.url))
   await Bun.write(
