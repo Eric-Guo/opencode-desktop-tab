@@ -16,18 +16,19 @@ import { loadSsoBearerApiKey, getCybrosCurrentUser, signInToThapeSso } from "./t
 import { createTabController } from "./tabs"
 import { configureEnvironment } from "./environment"
 import { localRendererOptions } from "./local-renderer"
-import { searchSettings } from "./settings"
+import { Option, Schema } from "effect"
+import definition from "../shared/plugin"
+import { Credentials, TabRequest } from "../shared/schema"
+import type { TabsState } from "../shared/schema"
 
 const clients = new Map<
   number,
   {
     contents: WebContents
     role: "bar" | "renderer" | "site"
-    url?: string
     tab?: ExternalDesktopTab
     initialization?: DesktopTabInitialization
-    request?: (action: string, value?: unknown) => void
-    settings?: boolean
+    request?: (request: TabRequest) => void
   }
 >()
 const refresh = new Set<() => void>()
@@ -65,40 +66,36 @@ const extension: DesktopExtension = {
     if (method !== "account.current-user") throw new Error("Unknown extension request")
     return process.env.THAPE_SSO_BEARER_API_KEY ? currentUser() : null
   },
-  createWindow: createWindow,
+  createWindow,
+  plugins(host) {
+    return [
+      {
+        ...definition,
+        id: "sigmaagents",
+        async mainEntry() {
+          const { setup } = await import("./settings-plugin")
+
+          return { default: (ctx) => setup(ctx, host) }
+        },
+      },
+    ]
+  },
   ipc(host) {
     return {
-      "desktop-tabs-proxy": async (event, action, value) => {
-        requireSettings(event)
-
-        if (action !== "get" && action !== "set" && action !== "restart") throw new Error("Invalid proxy action")
-        if (!host.proxy) return null
-        if (action === "restart") return host.proxy.restart()
-        const result = action === "get" ? await host.proxy.get() : await host.proxy.set(value)
-        requireSettings(event)
-
-        return result
-      },
-      "desktop-tabs-settings": async (event, provider) => {
-        requireSettings(event)
-        if (provider !== undefined && typeof provider !== "string") throw new Error("Invalid search provider")
-        const connection = await host.connection()
-        requireSettings(event)
-        const settings = await searchSettings(connection, app.getPath("home"), provider)
-        requireSettings(event)
-        return settings
-      },
       "desktop-tabs-request": (event, action, value) => {
         const client = requireClient(event, "bar")
-        if (typeof action !== "string") throw new Error("Invalid tab action")
-        return client.request?.(action, value)
+        return client.request?.(Schema.decodeUnknownSync(TabRequest)({ action, value }))
       },
       "desktop-tabs-account": async (event, action, value) => {
         requireClient(event, "renderer")
         if (action === "current-user") return process.env.THAPE_SSO_BEARER_API_KEY ? currentUser() : null
-        if (action !== "sign-in" || !isCredentials(value)) throw new Error("Invalid account request")
-        process.env.THAPE_SSO_BEARER_API_KEY = await signInToThapeSso(app.getPath("userData"), value, (url, init) =>
-          net.fetch(url, init),
+        const credentials = Schema.decodeUnknownOption(Credentials)(value)
+
+        if (action !== "sign-in" || Option.isNone(credentials)) throw new Error("Invalid account request")
+        process.env.THAPE_SSO_BEARER_API_KEY = await signInToThapeSso(
+          app.getPath("userData"),
+          credentials.value,
+          (url, init) => net.fetch(url, init),
         )
         refresh.forEach((send) => send())
       },
@@ -124,24 +121,14 @@ export default extension
 
 function createWindow(host: DesktopWindowHost) {
   const win = host.window
-  const bar = new WebContentsView({
-    webPreferences: {
-      preload: join(host.preloadRoot, "tabbar.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  })
-  host.trackContents(bar.webContents)
+  if (!host.createPanel) throw new Error("Desktop host does not support extension panels")
+
+  const bar = host.createPanel({ id: "desktop-tabs", html: "desktop-tab/tabbar.html", preload: "tabbar" })
   bar.setBackgroundColor("#12121f")
   win.contentView.addChildView(bar)
   const primary = host.createRenderer({ id: "opencode", html: "index.html" })
   const initial = tabs.find((tab) => tab.id === "opencode")
-  register(primary.webContents, { role: "renderer", settings: true, initialization: initialization(initial) })
-  primary.webContents.once("did-navigate", (_event, url) => {
-    const client = clients.get(primary.webContents.id)
-    if (client) client.url = url
-  })
+  register(primary.webContents, { role: "renderer", initialization: initialization(initial) })
 
   // WebContentsView keeps its own page above child views; embeds must be siblings of the renderer.
   const content = new View()
@@ -196,7 +183,7 @@ function createWindow(host: DesktopWindowHost) {
         canGoBack: navigation().canGoBack(),
         canGoForward: navigation().canGoForward(),
       },
-    })
+    } satisfies TabsState)
   }
   function layout() {
     if (win.isDestroyed()) return
@@ -215,9 +202,10 @@ function createWindow(host: DesktopWindowHost) {
   }
   register(bar.webContents, {
     role: "bar",
-    request(action, value) {
+    request(request) {
+      const action = request.action
       if (action === "subscribe") return sendState()
-      if (action === "select" && typeof value === "string") return controller.select(value)
+      if (request.action === "select") return controller.select(request.value)
       if (action === "back" && navigation().canGoBack()) return navigation().goBack()
       if (action === "forward" && navigation().canGoForward()) return navigation().goForward()
       if (action === "reload") return controller.active().webContents.reload()
@@ -233,7 +221,6 @@ function createWindow(host: DesktopWindowHost) {
   primary.webContents.on("did-navigate-in-page", sendState)
   win.on("resize", layout)
   controller.select("opencode")
-  void host.load(bar.webContents, "desktop-tab/tabbar.html").catch((error) => host.log("tab bar load failed", error))
   return {
     primary: primary.webContents,
     contentView: content,
@@ -308,24 +295,6 @@ function requireClient(event: IpcMainInvokeEvent, role: "bar" | "renderer" | "si
   if (role === "site" && (!client.tab || new URL(event.senderFrame.url).origin !== new URL(client.tab.url).origin))
     throw new Error("Invalid desktop tab origin")
   return client
-}
-
-function requireSettings(event: IpcMainInvokeEvent) {
-  const client = requireClient(event, "renderer")
-
-  if (!client.settings) throw new Error("Invalid desktop tab sender")
-  if (!client.url || event.senderFrame?.url !== client.url) throw new Error("Invalid settings origin")
-}
-
-function isCredentials(value: unknown): value is { username: string; password: string } {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "username" in value &&
-    typeof value.username === "string" &&
-    "password" in value &&
-    typeof value.password === "string"
-  )
 }
 
 function currentUser() {

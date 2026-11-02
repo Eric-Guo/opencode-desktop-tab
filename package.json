@@ -5,27 +5,30 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "bun check --no-script",
     "test": "bun test ./src ./test",
     "dev": "OPENCODE_DESKTOP_EXTENSION=../desktop-tab bun --cwd ../desktop dev",
     "build:extension": "bun scripts/build.ts",
-    "test:electron": "bun test/electron.ts"
+    "test:electron": "bun test/electron.ts",
+    "typecheck:tsc": "tsc --noEmit"
   },
   "dependencies": {
     "jsonc-parser": "3.3.1",
-    "electron-context-menu": "4.1.2"
+    "electron-context-menu": "4.1.2",
+    "@opencode/client": "workspace:*",
+    "@opencode/plugin": "workspace:*",
+    "effect": "catalog:",
+    "@opencode/schema": "workspace:*"
   },
   "peerDependencies": {
     "@opencode/desktop": "^2.0.3",
     "electron": "^44.9.1"
   },
   "devDependencies": {
-    "@opencode/schema": "workspace:*",
     "@types/bun": "1.4.0",
     "@types/node": "24.12.2",
     "@typescript/native": "catalog:",
     "vite": "8.2.2",
-    "@opencode/plugin": "workspace:*",
     "@opencode/ui": "workspace:*",
     "solid-js": "catalog:"
   }

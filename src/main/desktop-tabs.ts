@@ -1,44 +1,37 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { parse, type ParseError } from "jsonc-parser"
-import type { AgentStorageKeys } from "../shared/api"
+import { Option, Schema } from "effect"
+import { AgentStorageKeys } from "../shared/schema"
 
-export type DesktopTabInitialization = {
-  localAgent?: string
-  welcomeText?: string
-  suggestedQuestions?: string[]
-  storageKeys?: AgentStorageKeys
-}
+const Initialization = Schema.Struct({
+  localAgent: Schema.optional(Schema.NonEmptyString),
+  welcomeText: Schema.optional(Schema.NonEmptyString),
+  suggestedQuestions: Schema.optional(Schema.Array(Schema.NonEmptyString)),
+  storageKeys: Schema.optional(AgentStorageKeys),
+})
+const Tab = Schema.Struct({
+  ...Initialization.fields,
+  id: Schema.NonEmptyString,
+  title: Schema.NonEmptyString,
+  label: Schema.NonEmptyString,
+  type: Schema.optional(Schema.Literals(["primary", "web", "local"])),
+  skipDisplay: Schema.optional(Schema.Boolean),
+  releaseWhenLostFocus: Schema.optional(Schema.Boolean),
+  systemControlColor: Schema.optional(Schema.NonEmptyString),
+  localServer: Schema.optional(Schema.Boolean),
+  url: Schema.optional(Schema.NonEmptyString),
+  partition: Schema.optional(Schema.NonEmptyString),
+  html: Schema.optional(Schema.NonEmptyString),
+  devHtml: Schema.optional(Schema.NonEmptyString),
+  devServerEnv: Schema.optional(Schema.NonEmptyString),
+})
+const Config = Schema.Struct({ desktopTabs: Schema.Array(Schema.Unknown) })
 
-type DesktopTabBase = DesktopTabInitialization & {
-  id: string
-  title: string
-  label: string
-  skipDisplay: boolean
-  releaseWhenLostFocus?: boolean
-  systemControlColor?: string
-}
-
-type OpenCodeDesktopTab = DesktopTabBase & {
-  type: "primary"
-  id: "opencode"
-}
-
-export type RendererDesktopTab = DesktopTabBase & {
-  type: "local"
-  html: string
-  devHtml?: string
-  devServerEnv?: string
-}
-
-export type ExternalDesktopTab = DesktopTabBase & {
-  type: "web"
-  url: string
-  partition: string
-  localServer?: boolean
-}
-
-export type DesktopTab = OpenCodeDesktopTab | RendererDesktopTab | ExternalDesktopTab
+export type DesktopTabInitialization = typeof Initialization.Type
+export type DesktopTab = ReturnType<typeof parseDesktopTab>
+export type RendererDesktopTab = Extract<DesktopTab, { type: "local" }>
+export type ExternalDesktopTab = Extract<DesktopTab, { type: "web" }>
 
 export function loadDesktopTabs(configDir = process.env.OPENCODE_CONFIG_DIR?.trim()) {
   if (!configDir) throw new Error("OPENCODE_CONFIG_DIR is required to load desktop tabs")
@@ -49,13 +42,13 @@ export function loadDesktopTabs(configDir = process.env.OPENCODE_CONFIG_DIR?.tri
 
 export function parseDesktopTabs(text: string, source = "sigmaagents.jsonc") {
   const errors: ParseError[] = []
-  const config = parse(text, errors, { allowTrailingComma: true }) as unknown
+  const config = Schema.decodeUnknownOption(Config)(parse(text, errors, { allowTrailingComma: true }))
   if (errors.length) throw new Error(`Invalid desktop tab config: ${source}`)
-  if (!isRecord(config) || !Array.isArray(config.desktopTabs)) {
+  if (Option.isNone(config)) {
     throw new Error(`Desktop tab config must contain a desktopTabs array: ${source}`)
   }
 
-  const tabs = config.desktopTabs.map((tab, index) => parseDesktopTab(tab, index, source))
+  const tabs = config.value.desktopTabs.map((tab, index) => parseDesktopTab(tab, index, source))
   if (!tabs.some((tab) => tab.id === "opencode")) {
     throw new Error(`Desktop tab config must contain the opencode tab: ${source}`)
   }
@@ -65,28 +58,12 @@ export function parseDesktopTabs(text: string, source = "sigmaagents.jsonc") {
   return tabs
 }
 
-function parseDesktopTab(value: unknown, index: number, source: string): DesktopTab {
-  if (!isRecord(value)) throw invalidTab(index, source)
-  if (!isString(value.id) || !isString(value.title) || !isString(value.label)) throw invalidTab(index, source)
-  if (value.type !== undefined && value.type !== "primary" && value.type !== "web" && value.type !== "local") {
-    throw invalidTab(index, source)
-  }
-  if (value.skipDisplay !== undefined && typeof value.skipDisplay !== "boolean") throw invalidTab(index, source)
-  if (value.releaseWhenLostFocus !== undefined && typeof value.releaseWhenLostFocus !== "boolean") {
-    throw invalidTab(index, source)
-  }
-  if (value.systemControlColor !== undefined && !isString(value.systemControlColor)) throw invalidTab(index, source)
-  if (value.localServer !== undefined && typeof value.localServer !== "boolean") throw invalidTab(index, source)
-  if (value.localAgent !== undefined && !isString(value.localAgent)) throw invalidTab(index, source)
-  if (value.welcomeText !== undefined && !isString(value.welcomeText)) throw invalidTab(index, source)
-  if (value.storageKeys !== undefined && !isStorageKeys(value.storageKeys)) throw invalidTab(index, source)
-  if (
-    value.suggestedQuestions !== undefined &&
-    (!Array.isArray(value.suggestedQuestions) || !value.suggestedQuestions.every(isString))
-  ) {
-    throw invalidTab(index, source)
-  }
+function parseDesktopTab(input: unknown, index: number, source: string) {
+  const decoded = Schema.decodeUnknownOption(Tab)(input)
 
+  if (Option.isNone(decoded)) throw invalidTab(index, source)
+
+  const value = decoded.value
   const base = {
     id: value.id,
     title: value.title,
@@ -111,14 +88,14 @@ function parseDesktopTab(value: unknown, index: number, source: string): Desktop
       value.localServer !== undefined
     )
       throw invalidTab(index, source)
-    return { ...base, type, id: "opencode" }
+    return { ...base, type: "primary" as const, id: "opencode" as const }
   }
   if (value.id === "opencode") throw invalidTab(index, source)
   if (type === "web") {
     if (
-      !isString(value.url) ||
+      value.url === undefined ||
       !URL.canParse(value.url) ||
-      !isString(value.partition) ||
+      value.partition === undefined ||
       value.html !== undefined ||
       value.devHtml !== undefined ||
       value.devServerEnv !== undefined
@@ -126,7 +103,7 @@ function parseDesktopTab(value: unknown, index: number, source: string): Desktop
       throw invalidTab(index, source)
     return {
       ...base,
-      type,
+      type: "web" as const,
       url: value.url,
       partition: value.partition,
       ...(value.localServer === undefined ? {} : { localServer: value.localServer }),
@@ -134,9 +111,7 @@ function parseDesktopTab(value: unknown, index: number, source: string): Desktop
   }
   if (type === "local") {
     if (
-      !isString(value.html) ||
-      (value.devHtml !== undefined && !isString(value.devHtml)) ||
-      (value.devServerEnv !== undefined && !isString(value.devServerEnv)) ||
+      value.html === undefined ||
       value.url !== undefined ||
       value.partition !== undefined ||
       value.localServer !== undefined
@@ -144,25 +119,13 @@ function parseDesktopTab(value: unknown, index: number, source: string): Desktop
       throw invalidTab(index, source)
     return {
       ...base,
-      type,
+      type: "local" as const,
       html: value.html,
       ...(value.devHtml === undefined ? {} : { devHtml: value.devHtml }),
       ...(value.devServerEnv === undefined ? {} : { devServerEnv: value.devServerEnv }),
     }
   }
   throw invalidTab(index, source)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function isStorageKeys(value: unknown): value is AgentStorageKeys {
-  return isRecord(value) && isString(value.sessionID) && isString(value.sessionDirectory) && isString(value.promptDraft)
-}
-
-function isString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0
 }
 
 function invalidTab(index: number, source: string) {

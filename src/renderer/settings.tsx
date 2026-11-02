@@ -1,15 +1,38 @@
-import { For, Show, onCleanup, onMount } from "solid-js"
+import { For, Show, createMemo, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
-import { usePlugin } from "@opencode/plugin/gui"
+import { createLatest, usePlugin } from "@opencode/plugin/gui"
 import { Button } from "@opencode/ui/button"
-import type { SearchSettings } from "../shared/api"
+import { Schema } from "effect"
+import { Settings, SearchProvider } from "../shared/settings"
+import type { SearchSettings } from "../shared/settings"
+import type definition from "../shared/plugin"
 import type { DesktopProxySettings } from "@opencode/desktop/extension"
 import type { settingsMessages } from "../shared/copy"
-import "./settings.css"
 
 export default function SigmaSettings() {
-  const ctx = usePlugin()
-  const api = window.sigmaSettings
+  const ctx = usePlugin<typeof definition>()
+  const live = ctx.use(Settings)
+  const generation = createMemo(() => {
+    const current = live()
+
+    return current.status === "active" ? current.generation : undefined
+  })
+
+  return (
+    <Show when={generation()} keyed>
+      {(_generation) => <SettingsForm />}
+    </Show>
+  )
+}
+
+function SettingsForm() {
+  const ctx = usePlugin<typeof definition>()
+  const api = ctx.main(Settings)
+  const owner = new AbortController()
+  const signal = AbortSignal.any([ctx.signal, owner.signal])
+  const [reads, setReads] = createStore({ search: 1, proxy: 1 })
+
+  onCleanup(() => owner.abort())
   const [state, setState] = createStore({
     search: undefined as SearchSettings | undefined,
     selected: "",
@@ -28,78 +51,134 @@ export default function SigmaSettings() {
     },
   })
 
+  function applySearch(settings: SearchSettings, saved: boolean) {
+    const selected = typeof settings.saved === "string" ? settings.saved : settings.selection
+
+    setState({
+      search: settings,
+      selected: settings.providers.some((item) => item.id === selected) ? String(selected) : "",
+      available: settings.providers.length > 0,
+      message: !settings.providers.length
+        ? "searchEmpty"
+        : settings.saved !== null && settings.saved !== settings.selection
+          ? "searchOverridden"
+          : saved
+            ? "searchSaved"
+            : "",
+    })
+  }
+
+  // Reads hydrate editable controls; createLatest cancels them with this provider generation and page.
+  createLatest(
+    () => reads.search,
+    (_revision, signal) => {
+      setState({ busy: true, available: false, message: "searchLoading" })
+
+      return api
+        .get({ signal })
+        .then((settings) => {
+          if (!signal.aborted) applySearch(settings, false)
+        })
+        .catch(() => {
+          if (!signal.aborted) setState("message", "searchFailed")
+        })
+        .finally(() => {
+          if (!signal.aborted) setState("busy", false)
+        })
+    },
+  )
+
   function load(provider?: string) {
     if (state.busy) return
+    if (provider === undefined) return setReads("search", (value) => value + 1)
+    if (!Schema.is(SearchProvider)(provider)) return
 
-    setState({ busy: true, available: false, message: provider === undefined ? "searchLoading" : "searchSaving" })
-
-    void (provider === undefined ? api.get() : api.set(provider))
+    setState({ busy: true, available: false, message: "searchSaving" })
+    void api
+      .set(provider, { signal })
       .then((settings) => {
-        const selected = typeof settings.saved === "string" ? settings.saved : settings.selection
-
-        setState({
-          search: settings,
-          selected: settings.providers.some((item) => item.id === selected) ? String(selected) : "",
-          available: settings.providers.length > 0,
-          message: !settings.providers.length
-            ? "searchEmpty"
-            : settings.saved !== null && settings.saved !== settings.selection
-              ? "searchOverridden"
-              : provider === undefined
-                ? ""
-                : "searchSaved",
-        })
+        if (!signal.aborted) applySearch(settings, true)
       })
-      .catch(() => setState("message", "searchFailed"))
-      .finally(() => setState("busy", false))
+      .catch(() => {
+        if (!signal.aborted) setState("message", "searchFailed")
+      })
+      .finally(() => {
+        if (!signal.aborted) setState("busy", false)
+      })
   }
+
+  function applyProxy(result: Awaited<ReturnType<typeof api.setProxy>>, saved: boolean) {
+    if (!result) {
+      setState("proxy", { available: false, restart: false, message: "proxyUnavailable" })
+
+      return
+    }
+    if (!result.ok) {
+      setState("proxy", "message", result.error === "invalid" ? "proxyInvalid" : "proxyFailed")
+
+      return
+    }
+
+    setState("proxy", {
+      mode: result.value.settings.mode,
+      url: result.value.settings.mode === "manual" ? result.value.settings.url : "",
+      bypass: result.value.settings.mode === "manual" ? result.value.settings.bypass : "",
+      available: true,
+      dirty: false,
+      restart: result.value.restartRequired,
+      message: result.value.restartRequired ? "proxyPending" : saved ? "proxySaved" : "",
+    })
+  }
+
+  createLatest(
+    () => reads.proxy,
+    (_revision, signal) => {
+      setState("proxy", { busy: true, message: "proxyLoading" })
+
+      return api
+        .getProxy({ signal })
+        .then((value) => {
+          if (!signal.aborted) applyProxy(value && { ok: true, value }, false)
+        })
+        .catch(() => {
+          if (!signal.aborted) setState("proxy", "message", "proxyFailed")
+        })
+        .finally(() => {
+          if (!signal.aborted) setState("proxy", "busy", false)
+        })
+    },
+  )
 
   function loadProxy(update = false) {
     if (state.proxy.busy || (!update && state.proxy.dirty)) return
+    if (!update) return setReads("proxy", (value) => value + 1)
 
-    setState("proxy", { busy: true, message: update ? "proxySaving" : "proxyLoading" })
-
-    void (
-      update
-        ? api.setProxy(
-            state.proxy.mode === "manual"
-              ? { mode: "manual", url: state.proxy.url, bypass: state.proxy.bypass }
-              : { mode: state.proxy.mode },
-          )
-        : api.getProxy().then((value) => value && ({ ok: true, value } as const))
-    )
+    setState("proxy", { busy: true, message: "proxySaving" })
+    void api
+      .setProxy(
+        state.proxy.mode === "manual"
+          ? { mode: "manual", url: state.proxy.url, bypass: state.proxy.bypass }
+          : { mode: state.proxy.mode },
+        { signal },
+      )
       .then((result) => {
-        if (!result) {
-          setState("proxy", { available: false, restart: false, message: "proxyUnavailable" })
-
-          return
-        }
-
-        if (!result.ok) {
-          setState("proxy", "message", result.error === "invalid" ? "proxyInvalid" : "proxyFailed")
-
-          return
-        }
-
-        setState("proxy", {
-          mode: result.value.settings.mode,
-          url: result.value.settings.mode === "manual" ? result.value.settings.url : "",
-          bypass: result.value.settings.mode === "manual" ? result.value.settings.bypass : "",
-          available: true,
-          dirty: false,
-          restart: result.value.restartRequired,
-          message: result.value.restartRequired ? "proxyPending" : update ? "proxySaved" : "",
-        })
+        if (!signal.aborted) applyProxy(result, true)
       })
-      .catch(() => setState("proxy", "message", "proxyFailed"))
-      .finally(() => setState("proxy", "busy", false))
+      .catch(() => {
+        if (!signal.aborted) setState("proxy", "message", "proxyFailed")
+      })
+      .finally(() => {
+        if (!signal.aborted) setState("proxy", "busy", false)
+      })
   }
 
   function restart() {
     if (state.proxy.busy || state.proxy.dirty) return
 
     setState("proxy", { busy: true, message: "proxyRestarting" })
-    void api.restart().catch(() => setState("proxy", { busy: false, message: "proxyFailed" }))
+    void api.restart({ signal }).catch(() => {
+      if (!signal.aborted) setState("proxy", { busy: false, message: "proxyFailed" })
+    })
   }
 
   const refresh = () => {
@@ -108,7 +187,6 @@ export default function SigmaSettings() {
   }
 
   onMount(() => {
-    refresh()
     window.addEventListener("focus", refresh)
   })
   onCleanup(() => window.removeEventListener("focus", refresh))

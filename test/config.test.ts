@@ -97,6 +97,13 @@ test.each(
 })
 
 test.each([
+  { label: "" },
+  { skipDisplay: "false" },
+  { releaseWhenLostFocus: 1 },
+  { localAgent: "" },
+  { welcomeText: null },
+  { suggestedQuestions: ["valid", ""] },
+  { systemControlColor: false },
   { type: "unknown", html: "agent/index.html" },
   { type: null, html: "agent/index.html" },
   { type: "primary" },

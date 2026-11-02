@@ -9,7 +9,10 @@
     "jsx": "preserve",
     "jsxImportSource": "solid-js",
     "types": ["bun", "node", "electron", "vite/client"],
-    "paths": { "@/*": ["../app/src/*"] },
+    "paths": {
+      "@/*": ["../app/src/*"],
+      "#desktop-main-extension": ["../desktop/src/main/extension.ts"]
+    },
     "allowSyntheticDefaultImports": true
   },
   "include": ["src", "test", "scripts", "renderer.vite.ts"]

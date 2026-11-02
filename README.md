@@ -1,6 +1,6 @@
 # Desktop Tab
 
-The optional SigmaAgents desktop shell for OpenCode 2.0.3 and later hosts implementing desktop extension API 1. This is a separate Git repository checked out beside `packages/desktop`, like `packages/7777`. It is an Electron desktop extension, not a server/tool plugin.
+The optional SigmaAgents desktop shell for hosts implementing desktop extension API 1, including the `plugins` and `createPanel` hooks. This version requires a coordinated current desktop host. This is a separate Git repository checked out beside `packages/desktop`, like `packages/7777`. It is an Electron desktop extension, not a server/tool plugin.
 
 ## Ownership
 
@@ -12,6 +12,14 @@ flowchart LR
 ```
 
 OpenCode owns application lifecycle, managed service discovery, native menus, the main renderer's RPC transport, window recovery, appearance, and SQLite. Desktop Tab owns configuration, sidebar UI, tab view lifetimes, site navigation/permissions, encrypted cookie snapshots, THAPE SSO, and external-site preload APIs. Only `@opencode/desktop/extension` is imported from desktop, and it is a **type-only public contract**. There are no imports from desktop, app, core, or server internals.
+
+Settings are a bundled `sigmaagents` GUI plugin with separate lazy main and window entries. Its
+`Ipc.define` contract uses the host's MessagePort transport and primary-renderer authorization.
+The main entry resolves the current service connection and uses the generated Effect client through
+Electron's network stack; credentials stay in main. Settings requests are cancelled with their page
+or plugin instance. The sidebar uses `createPanel` and retains its narrow preload, while external
+site and account APIs remain compatible. The shared plugin declaration carries the existing copy;
+conversation UI stays in the separate agent renderer packages.
 
 Its `environment` hook supplies `OPENCODE_CONFIG_DEFAULTS_DIR` for the bundled `thape-config` resources.
 The server loads these distribution defaults before standard user configuration. An inherited

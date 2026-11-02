@@ -7,8 +7,16 @@ import { join } from "node:path"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import type { DesktopWindowHost, DesktopProxyHost } from "@opencode/desktop/extension"
 import extension from "../src/main/index"
+import { Effect } from "effect"
 import { copy } from "../src/shared/copy"
-import { getContentView, getPrimaryWebContents, setWindowExtension } from "../../desktop/src/main/windows/content"
+import {
+  getContentView,
+  getPrimaryWebContents,
+  setWindowExtension,
+  trackWebContents,
+} from "../../desktop/src/main/windows/content"
+import { createHost } from "../../desktop/src/main/plugin/host"
+import { createPanel } from "../../desktop/src/main/windows/panel"
 import { createEmbeds } from "../../desktop/src/main/plugin/embeds"
 import { createLifecycle } from "../../desktop/src/main/plugin/lifecycle"
 import { saveImageAs } from "../../desktop/src/main/files/image"
@@ -47,6 +55,9 @@ async function main() {
   const changes: string[] = []
   let failure = false
   let empty = false
+  let malformed = false
+  let requests = 0
+  let aborted = 0
   let pending: Promise<void> | undefined
   const userFile = join(directory, ".config/opencode/opencode.jsonc")
   const configEntries = [
@@ -77,6 +88,15 @@ async function main() {
       return
     }
     if (request.url?.startsWith("/api/websearch/provider")) {
+      requests++
+      response.on("close", () => {
+        if (!response.writableEnded) aborted++
+      })
+      assert.equal(
+        request.headers.authorization,
+        `Basic ${Buffer.from("opencode:fixture-password").toString("base64")}`,
+      )
+      assert.equal(new URL(request.url, origin).searchParams.get("location[directory]"), directory)
       if (failure) {
         response.writeHead(503).end()
         return
@@ -85,13 +105,16 @@ async function main() {
       response.setHeader("content-type", "application/json")
       response.end(
         JSON.stringify({
-          data: empty
-            ? []
-            : [
-                { id: "searchkimi", name: "Kimi" },
-                { id: "exa", name: "Exa" },
-                { id: "deepseek", name: "Unsupported fixture provider" },
-              ],
+          location: { directory },
+          data: malformed
+            ? [{ id: "exa", name: 42 }]
+            : empty
+              ? []
+              : [
+                  { id: "searchkimi", name: "Kimi" },
+                  { id: "exa", name: "Exa" },
+                  { id: "deepseek", name: "Unsupported fixture provider" },
+                ],
         }),
       )
       return
@@ -153,7 +176,6 @@ async function main() {
     },
   }
   storage.set("opencode.global.dat", "language", JSON.stringify({ locale: "en" }))
-  const rendererBridge = await rendererFixture(origin, storage)
   process.env.ELECTRON_7777_RENDERER_URL = origin + "/legacy/"
   process.env.ELECTRON_PLM_MEETING_RENDERER_URL = origin + "/meeting/"
   delete process.env.ELECTRON_LOCAL_TWO_RENDERER_URL
@@ -251,6 +273,42 @@ async function main() {
     connection: async () => ({ url: origin, password: "fixture-password" }),
     proxy: proxyHost as DesktopProxyHost | undefined,
   }
+  const subscriptions = new Map<string, Set<number>>()
+  const pluginOptions = {
+    db: database.db,
+    state: storage,
+    entries: extension.plugins!(settingsHost),
+    cli: { version: "fixture", command: [process.execPath], development: true },
+    subscriptions,
+    servers: new Map(),
+    restart: async () => {
+      restarts++
+    },
+    log: (message: string) => console.error(message),
+    write: () => {},
+  }
+  assert.throws(
+    () => createHost({ ...pluginOptions, entries: [...pluginOptions.entries, ...pluginOptions.entries] }),
+    /Duplicate bundled plugin ID/,
+  )
+  assert.throws(() => createHost({ ...pluginOptions, entries: [{ id: "ssh" }] }), /Duplicate bundled plugin ID/)
+  const pluginHost = createHost(pluginOptions)
+  // Fixture windows are outside the application registry; start this entry before their initial snapshot.
+  await pluginHost.reload("sigmaagents")
+  const rendererBridge = await rendererFixture(origin, storage, {
+    host: async () => pluginHost,
+    loaded: () => pluginHost,
+    start: Effect.void,
+    subscribe(ipc, window) {
+      const windows = subscriptions.get(ipc) ?? new Set<number>()
+      windows.add(window)
+      subscriptions.set(ipc, windows)
+      pluginHost.demand(ipc)
+
+      return pluginHost.snapshot(ipc, window)
+    },
+    configure: () => {},
+  })
   Object.entries(extension.ipc!(settingsHost)).forEach(([channel, handler]) => ipcMain.handle(channel, handler))
   ipcMain.handle("desktop-window-snapshot", () => ({ storage: {}, plugins: rendererBridge.plugins }))
   const commands: string[] = []
@@ -295,8 +353,24 @@ async function main() {
           },
         })
         track(view.webContents)
-        if (options.id === "opencode") rendererBridge.bind(view.webContents)
+        trackWebContents(win, view.webContents, true)
+        rendererBridge.bind(view.webContents)
         void loadWebContents(view.webContents, options.html, { ...options, devURL: options.devURL ?? false })
+        return view
+      },
+      createPanel(options) {
+        const view = createPanel(win, {
+          rendererRoot,
+          preloadRoot: directory,
+          preload: options.preload,
+          backgroundColor: "#12121f",
+          openExternal: (url) => {
+            commands.push(url)
+          },
+        })
+        track(view.webContents)
+        void loadWebContents(view.webContents, options.html, { devURL: false })
+
         return view
       },
       trackContents: (value) => {
@@ -335,6 +409,8 @@ async function main() {
     console.info("Electron fixture: window created")
     await loaded(first.bar)
     assert.deepEqual(first.preloadErrors, [], "production preloads must initialize inside the Electron sandbox")
+    assert.notEqual(first.bar.session, first.shell.primary.session)
+    assert.equal(await first.bar.executeJavaScript("typeof window.electron"), "undefined")
     await loaded(first.shell.primary)
     await until(
       () =>
@@ -455,7 +531,7 @@ async function main() {
     assert.equal(restarts, 0)
     assert.deepEqual(proxy.active, { mode: "default" })
     assert.equal(createProxySettings(createStateStore(database.db)).active.mode, "manual")
-    await settings.executeJavaScript("window.sigmaSettings.restart()")
+    await settings.executeJavaScript("window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'restart'})")
     assert.equal(restarts, 1)
     // The fixture records relaunch instead of quitting; reopening exercises the saved form.
     await settings.executeJavaScript("document.querySelector('.settings-back').click()")
@@ -466,7 +542,7 @@ async function main() {
     )
     assert.deepEqual(
       await settings.executeJavaScript(
-        "window.sigmaSettings.setProxy({mode:'manual',url:'socks5://localhost:1080',bypass:''})",
+        "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'setProxy',input:{mode:'manual',url:'socks5://localhost:1080',bypass:''}})",
       ),
       { ok: false, error: "invalid" },
     )
@@ -481,7 +557,7 @@ async function main() {
     )
     settingsHost.proxy = proxyHost
     await settings.executeJavaScript(
-      "window.sigmaSettings.setProxy({mode:'default'}).then(() => document.querySelector('#proxy-retry').click())",
+      "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'setProxy',input:{mode:'default'}}).then(() => document.querySelector('#proxy-retry').click())",
     )
     failure = false
     await settings.executeJavaScript("document.querySelector('#retry').click()")
@@ -495,28 +571,38 @@ async function main() {
         show: false,
         webPreferences: { preload: join(directory, "index.cjs"), sandbox: true, contextIsolation: true },
       })
+      rendererBridge.bind(rogue.webContents)
       await rogue.loadURL(origin)
       await assert.rejects(
-        () => rogue.webContents.executeJavaScript("window.sigmaSettings.setProxy({mode:'direct'})"),
-        /Invalid desktop tab sender/,
+        () =>
+          rogue.webContents.executeJavaScript(
+            "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'setProxy',input:{mode:'direct'}})",
+          ),
+        /plugin.caller.invalid/,
       )
       await assert.rejects(
-        () => rogue.webContents.executeJavaScript("window.sigmaSettings.restart()"),
-        /Invalid desktop tab sender/,
+        () =>
+          rogue.webContents.executeJavaScript(
+            "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'restart'})",
+          ),
+        /plugin.caller.invalid/,
       )
       rogue.destroy()
       await settings.loadURL("data:text/html,<body>Untrusted settings</body>")
       await assert.rejects(
-        () => settings.executeJavaScript("window.sigmaSettings.setProxy({mode:'direct'})"),
-        /Invalid settings origin/,
+        () =>
+          settings.executeJavaScript(
+            "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'setProxy',input:{mode:'direct'}})",
+          ),
+        /plugin.caller.invalid/,
       )
       console.info(
-        "Proxy Electron smoke passed: durable save/reopen, deferred restart, offline editing, unsaved input, older host, sender/origin checks, HTTP/HTTPS and CONNECT",
+        "Proxy Electron smoke passed: durable save/reopen, deferred restart, offline editing, unsaved input, missing proxy capability, sender/origin checks, HTTP/HTTPS and CONNECT",
       )
       await finish(0)
       return
     }
-    await settings.executeJavaScript("window.sigmaSettings.get()")
+    await settings.executeJavaScript("window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'get'})")
     assert.equal(await settings.executeJavaScript("document.querySelector('#provider').options.length"), 2)
     await settings.executeJavaScript(
       "document.querySelector('#provider').value = 'exa'; document.querySelector('#provider').dispatchEvent(new Event('change', {bubbles:true})); document.querySelector('#save').click()",
@@ -561,13 +647,66 @@ async function main() {
     console.info("Electron fixture: settings saved")
     first.win.show()
     await assert.rejects(
-      () => settings.executeJavaScript("window.sigmaSettings.set('deepseek')"),
-      /Invalid search provider/,
+      () =>
+        settings.executeJavaScript(
+          "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'set',input:'deepseek'})",
+        ),
+      /input/,
     )
     assert.deepEqual(changes, ["exa"])
     await assert.rejects(
       () => settings.executeJavaScript("fetch('http://127.0.0.1:1/api/config')"),
       /fetch|Content Security/i,
+    )
+    for (const input of [null, {}, { mode: "unknown" }, { mode: "manual", url: 42, bypass: "" }]) {
+      await assert.rejects(
+        () =>
+          settings.executeJavaScript(
+            `window.fixtureRpc('PluginCall', ${JSON.stringify({ ipc: "sigmaagents.settings", method: "setProxy", input })})`,
+          ),
+        /input/,
+      )
+    }
+    malformed = true
+    await assert.rejects(
+      () => settings.executeJavaScript("window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'get'})"),
+      /failed/,
+    )
+    malformed = false
+
+    for (const cancel of ["caller", "provider"]) {
+      const waiting = Promise.withResolvers<void>()
+      const before = requests
+      const disconnected = aborted
+      pending = waiting.promise
+      await settings.executeJavaScript(`
+        window.fixtureAbort = new AbortController();
+        window.fixturePending = window.fixtureRpc('PluginCall', {ipc:'sigmaagents.settings',method:'get'}, window.fixtureAbort.signal)
+          .then(() => 'resolved', error => error.message);
+        undefined;
+      `)
+      await until(async () => requests > before, "settings HTTP request admitted")
+      if (cancel === "caller") await settings.executeJavaScript("window.fixtureAbort.abort()")
+      if (cancel === "provider") await pluginHost.reload("sigmaagents")
+      assert.notEqual(await settings.executeJavaScript("window.fixturePending"), "resolved")
+      await until(async () => aborted > disconnected, "cancelled settings HTTP connection")
+      pending = undefined
+      waiting.resolve()
+    }
+    const closing = Promise.withResolvers<void>()
+    const beforeClose = requests
+    const disconnected = aborted
+    pending = closing.promise
+    await settings.executeJavaScript("document.querySelector('#retry').click()")
+    await until(async () => requests > beforeClose, "settings read before closing page")
+    await settings.executeJavaScript("document.querySelector('.settings-back').click()")
+    await until(async () => aborted > disconnected, "page disposal cancels its request")
+    pending = undefined
+    closing.resolve()
+    await first.bar.executeJavaScript("document.querySelector('#settings').click()")
+    await until(
+      () => settings.executeJavaScript("!(document.querySelector('#save')?.disabled ?? true)"),
+      "settings reopen after cancelled read",
     )
     await settings.executeJavaScript("document.querySelector('button[data-value=general]').click()")
     assert.equal(first.shell.active(), first.shell.primary)
@@ -596,7 +735,7 @@ async function main() {
     await until(
       () =>
         settings.executeJavaScript(
-          "Boolean(document.querySelector('.sigma-settings') && document.querySelector('.settings-panel:not([hidden])').scrollTop > 0)",
+          "Boolean(document.querySelector('.sigma-settings [data-action=sigma-proxy]')?.checkVisibility() && [...document.querySelectorAll('.settings, .settings-panel:not([hidden])')].some(element => element.scrollTop > 0))",
         ),
       "settings search reveals the proxy section",
     )
@@ -877,8 +1016,14 @@ async function main() {
     await loaded(local)
     assert(meeting.isDestroyed())
     assert.equal(await local.executeJavaScript("document.title"), "Local Two")
-    for (const call of ["get()", "setProxy({mode:'direct'})", "restart()"])
-      await assert.rejects(() => local.executeJavaScript(`window.sigmaSettings.${call}`), /Invalid desktop tab sender/)
+    for (const method of ["get", "setProxy", "restart"])
+      await assert.rejects(
+        () =>
+          local.executeJavaScript(
+            `window.fixtureRpc('PluginCall',${JSON.stringify({ ipc: "sigmaagents.settings", method, input: { mode: "direct" } })})`,
+          ),
+        /plugin.caller.invalid/,
+      )
     await verifyImageSaving(local, first.win, first.saves)
     assert.equal(first.renderers.at(-1)!.devURL, false)
     assert.equal(first.colors.at(-1), "#123456")
@@ -937,21 +1082,34 @@ async function main() {
       show: false,
       webPreferences: { preload: join(directory, "index.cjs"), sandbox: true, contextIsolation: true },
     })
+    rendererBridge.bind(rogue.webContents)
     await rogue.loadURL(origin)
     await assert.rejects(
-      () => rogue.webContents.executeJavaScript("window.sigmaSettings.set('exa')"),
-      /Invalid desktop tab sender/,
+      () =>
+        rogue.webContents.executeJavaScript(
+          "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'set',input:'exa'})",
+        ),
+      /plugin.caller.invalid/,
     )
     await assert.rejects(
-      () => rogue.webContents.executeJavaScript("window.sigmaSettings.setProxy({mode:'direct'})"),
-      /Invalid desktop tab sender/,
+      () =>
+        rogue.webContents.executeJavaScript(
+          "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'setProxy',input:{mode:'direct'}})",
+        ),
+      /plugin.caller.invalid/,
     )
     rogue.destroy()
     await settings.loadURL("data:text/html,<body>Untrusted settings</body>")
-    await assert.rejects(() => settings.executeJavaScript("window.sigmaSettings.get()"), /Invalid settings origin/)
     await assert.rejects(
-      () => settings.executeJavaScript("window.sigmaSettings.setProxy({mode:'direct'})"),
-      /Invalid settings origin/,
+      () => settings.executeJavaScript("window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'get'})"),
+      /plugin.caller.invalid/,
+    )
+    await assert.rejects(
+      () =>
+        settings.executeJavaScript(
+          "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'setProxy',input:{mode:'direct'}})",
+        ),
+      /plugin.caller.invalid/,
     )
     await first.shell.active().loadURL("data:text/html,<body>Untrusted</body>")
     await assert.rejects(
@@ -1009,6 +1167,7 @@ async function main() {
 
   async function cleanup(code: number) {
     clearTimeout(timeout)
+    await pluginHost.dispose()
     await rendererBridge.dispose()
     // WebContentsView owns native V8 handles independently of its BrowserWindow. Close every
     // fixture renderer before quitting, including when a pending smoke assertion times out.

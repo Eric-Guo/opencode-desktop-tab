@@ -1,10 +1,9 @@
 import type { DesktopRendererExtension } from "@opencode/desktop/extension"
-import { settingsMessages } from "../shared/copy"
-import type { CybrosCurrentUser, SettingsApi } from "../shared/api"
+import definition from "../shared/plugin"
+import type { CybrosCurrentUser } from "../shared/api"
 
 declare global {
   interface Window {
-    sigmaSettings: SettingsApi
     desktopTabAccount: {
       signIn(credentials: { username: string; password: string }): Promise<void>
       currentUser(): Promise<CybrosCurrentUser | null>
@@ -12,7 +11,7 @@ declare global {
   }
 }
 const extension: DesktopRendererExtension = {
-  plugins: [{ id: "sigmaagents", i18n: settingsMessages, windowEntry: () => import("./settings-plugin") }],
+  plugins: [{ ...definition, id: "sigmaagents", windowEntry: () => import("./settings-plugin") }],
   setup(host) {
     return {
       command(id) {

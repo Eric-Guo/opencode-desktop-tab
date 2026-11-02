@@ -1,8 +1,13 @@
-import { Command, SettingsPage } from "@opencode/plugin/gui"
+import { Command, SettingsPage, Style } from "@opencode/plugin/gui"
 import type { Plugin } from "@opencode/plugin/gui"
-import SigmaSettings from "./settings"
+import { lazy, Suspense } from "solid-js"
+import type definition from "../shared/plugin"
+import css from "./settings.css?inline"
 
-const setup: Plugin.Setup = (ctx) => {
+const SigmaSettings = lazy(() => import("./settings"))
+
+const setup: Plugin.Setup<typeof definition> = (ctx) => {
+  ctx.add(Style, css)
   ctx.add(Command, () => ({
     id: "settings",
     title: ctx.t("sigmaSettings"),
@@ -26,7 +31,11 @@ const setup: Plugin.Setup = (ctx) => {
         keywords: "HTTP HTTPS proxy network",
       },
     ],
-    render: () => <SigmaSettings />,
+    render: () => (
+      <Suspense>
+        <SigmaSettings />
+      </Suspense>
+    ),
   }))
 }
 

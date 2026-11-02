@@ -1,6 +1,6 @@
 import { mkdtemp, mkdir, cp, rm, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import electron from "electron"
 import manifest from "../desktop-extension.json"
@@ -46,10 +46,26 @@ try {
     target: "node",
     format: "esm",
     external: ["electron", "jsonc-parser"],
+    define: { "import.meta.env.OPENCODE_CHANNEL": '"dev"' },
     plugins: [
       {
         name: "fixture-playwright",
         setup(build) {
+          build.onResolve({ filter: /\?raw$/ }, (args) => ({
+            path: resolve(args.resolveDir, args.path.slice(0, -4)),
+            namespace: "fixture-raw",
+          }))
+          build.onLoad({ filter: /.*/, namespace: "fixture-raw" }, async (args) => ({
+            contents: await Bun.file(args.path).text(),
+            loader: "text",
+          }))
+          build.onResolve({ filter: /^#desktop-main-extension$/ }, () => ({
+            path: join(extensionRoot, "src/main/index.ts"),
+          }))
+          build.onResolve({ filter: /^(electron-updater|lighthouse|@lydell\/node-pty)$/ }, (args) => ({
+            path: pathToFileURL(Bun.resolveSync(args.path, join(extensionRoot, "../desktop"))).href,
+            external: true,
+          }))
           // Packaging externalizes this dependency to the host's version, not the extension's.
           build.onResolve({ filter: /^electron-context-menu$/ }, () => ({
             path: pathToFileURL(Bun.resolveSync("electron-context-menu", join(extensionRoot, "../desktop"))).href,
