@@ -19,6 +19,7 @@ import { createHost } from "../../desktop/src/main/plugin/host"
 import { createPanel } from "../../desktop/src/main/windows/panel"
 import { createEmbeds } from "../../desktop/src/main/plugin/embeds"
 import { createLifecycle } from "../../desktop/src/main/plugin/lifecycle"
+import { initialState } from "../../desktop/src/main/lifecycle/machine"
 import { saveImageAs } from "../../desktop/src/main/files/image"
 import { loadWebContents, registerRendererProtocol } from "../../desktop/src/main/windows/protocol"
 import { registerRendererScheme } from "../../desktop/src/main/windows/scheme"
@@ -275,6 +276,7 @@ async function main() {
   }
   const subscriptions = new Map<string, Set<number>>()
   const pluginOptions = {
+    appState: initialState,
     db: database.db,
     state: storage,
     entries: extension.plugins!(settingsHost),
@@ -1167,7 +1169,7 @@ async function main() {
 
   async function cleanup(code: number) {
     clearTimeout(timeout)
-    await pluginHost.dispose()
+    await pluginHost.stop()
     await rendererBridge.dispose()
     // WebContentsView owns native V8 handles independently of its BrowserWindow. Close every
     // fixture renderer before quitting, including when a pending smoke assertion times out.
@@ -1451,6 +1453,8 @@ async function verifyPluginEmbed(win: BrowserWindow) {
   const zoom = contents.getZoomFactor()
   const children = parent.children.length
   const lifecycle = createLifecycle({
+    state: initialState,
+    restart: async () => assert.fail("Embed fixture must not restart"),
     enabled: () => true,
     changed: () => {},
     log: console.error,
@@ -1487,7 +1491,7 @@ async function verifyPluginEmbed(win: BrowserWindow) {
     await lifecycle.activate("fixture-embed")
     assert.equal(lifecycle.failure("fixture-embed"), undefined)
   } finally {
-    await lifecycle.dispose()
+    await lifecycle.stop()
     contents.setZoomFactor(zoom)
     view.webContents.close()
   }
