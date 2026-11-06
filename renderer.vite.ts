@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { defineConfig, normalizePath, type Plugin } from "vite"
 
-const renderers = ["7777", "plm-meeting"].map((name) => ({
+const renderers = ["7777", "plm-meeting", "nexus-ui"].map((name) => ({
   name,
   root: normalizePath(fileURLToPath(new URL(`../${name}/`, import.meta.url))),
 }))

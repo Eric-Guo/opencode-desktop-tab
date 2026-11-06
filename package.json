@@ -16,6 +16,7 @@
     "jsonc-parser": "3.3.1",
     "electron-context-menu": "4.1.2",
     "@opencode/client": "workspace:*",
+    "@opencode/nexus-ui": "workspace:*",
     "@opencode/plugin": "workspace:*",
     "effect": "catalog:",
     "@opencode/schema": "workspace:*"

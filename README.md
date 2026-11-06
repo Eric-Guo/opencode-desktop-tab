@@ -35,7 +35,7 @@ The implementation replaces the window-manager fork from `0ac1b09201^..089e35941
 
 ## Develop and build
 
-Place this checkout at `packages/desktop-tab` with renderer checkouts at `packages/7777` and `packages/plm-meeting`. Run `bun install` from the OpenCode workspace to link the host peer dependency and install this package's dependencies. The host package provides Electron and the public extension types; they are not a second copy of desktop.
+Place this checkout at `packages/desktop-tab` with renderer checkouts at `packages/7777`, `packages/plm-meeting`, and `packages/nexus-ui`. Link the Nexus SDK as described in [the Nexus UI setup](../nexus-ui/README.md) before running `bun install` from the OpenCode workspace. The host package provides Electron and the public extension types.
 
 From this directory:
 
@@ -47,7 +47,7 @@ bun test
 bun run test:electron
 ```
 
-`bun dev` starts the existing desktop development workflow with this extension selected. It accepts the desktop script's server options. `bun run build:extension` delegates to desktop's normal prebuild/build with the extension selected. The manifest's `rendererConfig` adds the agent source entries to the desktop renderer build, including when invoked directly from `packages/desktop`. Desktop, 7777, and PLM Meeting compile together and share dependency chunks and assets. Cybros BI reuses the 7777 entry. Packaged assets and preloads are included in desktop's `out` directory by the existing Electron packager; the source checkouts are not needed at runtime.
+`bun dev` starts the existing desktop development workflow with this extension selected. It accepts the desktop script's server options. `bun run build:extension` delegates to desktop's normal prebuild/build with the extension selected. The manifest's `rendererConfig` adds the agent source entries to the desktop renderer build, including when invoked directly from `packages/desktop`. Desktop, 7777, PLM Meeting, and Nexus UI compile together and share dependency chunks and assets. Cybros BI reuses the 7777 entry. The Electron packager includes the assets and preloads from desktop's `out` directory.
 
 The host's normal `build` selects an adjacent `desktop-tab` checkout automatically, so a root `bun turbo build`
 produces the extension-enabled desktop with one desktop build. The explicit `build:extension` wrapper remains
@@ -145,6 +145,8 @@ For an unrelated renderer that cannot join the shared SigmaAgents build, add its
 ```
 
 Paths are relative to this extension checkout; each `builds` value names that project's package script. Point the tab's `html` at `my-renderer/index.html`. A second agent that reuses an existing bundle needs only its tab configuration, with no additional build entry. Web tabs need no renderer build or packaged asset entry.
+
+The `nexus-ui` tab loads `sigma-agents/nexus-ui.html` in the persistent `persist:desktop-tab-nexus-ui` partition. Its bridge connects through the local rho daemon using `NEXUS_MEMBER_TOKEN` from the desktop environment.
 
 The distribution's `7777` and `cybros-bi` tabs use the `7777` checkout on `main`, including its ECharts display.
 The `plm-meeting` tab retains its own branch's meeting UI. The tab configuration loads `sigma-agents/7777.html`

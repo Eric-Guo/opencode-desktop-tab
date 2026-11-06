@@ -16,6 +16,7 @@ import { loadSsoBearerApiKey, getCybrosCurrentUser, signInToThapeSso } from "./t
 import { createTabController } from "./tabs"
 import { configureEnvironment } from "./environment"
 import { localRendererOptions } from "./local-renderer"
+import { createNexusRenderer } from "./nexus-renderer"
 import { Option, Schema } from "effect"
 import definition from "../shared/plugin"
 import { Credentials, TabRequest } from "../shared/schema"
@@ -143,6 +144,8 @@ function createWindow(host: DesktopWindowHost) {
         case "primary":
           return primary
         case "local": {
+          if (tab.id === "nexus-ui") return createNexusRenderer(host, tab)
+
           const view = host.createRenderer(localRendererOptions(tab, process.env))
           register(view.webContents, { role: "renderer", initialization: initialization(tab) })
           return view

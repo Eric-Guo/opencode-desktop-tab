@@ -43,6 +43,7 @@ app.setPath("home", directory)
 process.env.OPENCODE_CONFIG_DIR = directory
 delete process.env.XDG_CONFIG_HOME
 delete process.env.THAPE_SSO_BEARER_API_KEY
+delete process.env.NEXUS_MEMBER_TOKEN
 registerRendererScheme()
 async function main() {
   console.info("Electron fixture process", { pid: process.pid, executable: process.execPath, profile: directory })
@@ -189,6 +190,10 @@ async function main() {
     join(rendererRoot, "sigma-agents/plm-meeting.html"),
     "<!doctype html><title>PLM Meeting</title><body>Meeting agent</body>",
   )
+  await writeFile(
+    join(rendererRoot, "sigma-agents/nexus-ui.html"),
+    "<!doctype html><title>Nexus</title><body>Nexus agent</body>",
+  )
   await mkdir(join(rendererRoot, "local-two"))
   await writeFile(
     join(rendererRoot, "local-two/index.html"),
@@ -241,6 +246,14 @@ async function main() {
             promptDraft: "meeting.draft",
           },
           suggestedQuestions: ["Meeting question"],
+          releaseWhenLostFocus: true,
+        },
+        {
+          type: "local",
+          id: "nexus-ui",
+          title: "Nexus UI",
+          label: "Nexus",
+          html: "sigma-agents/nexus-ui.html",
           releaseWhenLostFocus: true,
         },
         {
@@ -432,7 +445,7 @@ async function main() {
     await verifyPluginEmbed(first.win)
     assert.deepEqual(
       await first.bar.executeJavaScript("[...document.querySelectorAll('#tabs button')].map(button => button.title)"),
-      ["OpenCode", "Site", "Other", "7777", "PLM Meeting", "Local Two"],
+      ["OpenCode", "Site", "Other", "7777", "PLM Meeting", "Nexus UI", "Local Two"],
     )
     assert.deepEqual(
       await first.bar.executeJavaScript(
@@ -1054,6 +1067,26 @@ async function main() {
       sessionDirectory: "meeting.directory",
       promptDraft: "meeting.draft",
     })
+    await first.bar.executeJavaScript("window.desktopTabs.select('nexus-ui')")
+    const nexus = first.shell.active()
+    await loaded(nexus)
+    assert.equal(nexus.getURL(), "oc://renderer/sigma-agents/nexus-ui.html")
+    assert.equal(await nexus.executeJavaScript("document.title"), "Nexus")
+    const connection = await nexus.executeJavaScript(`fetch('/api/7777/connection').then(async (response) => ({
+      status: response.status, body: await response.json(),
+    }))`)
+    assert.equal(connection.status, 503)
+    assert.match(connection.body.error, /NEXUS_MEMBER_TOKEN/)
+    await nexus.executeJavaScript("localStorage.setItem('draft', 'Nexus draft')")
+    for (const id of ["7777", "plm-meeting"]) {
+      await first.bar.executeJavaScript(`window.desktopTabs.select('${id}')`)
+      await loaded(first.shell.active())
+      assert.equal(await first.shell.active().executeJavaScript("localStorage.getItem('draft')"), null)
+    }
+    assert(nexus.isDestroyed())
+    await first.bar.executeJavaScript("window.desktopTabs.select('nexus-ui')")
+    await loaded(first.shell.active())
+    assert.equal(await first.shell.active().executeJavaScript("localStorage.getItem('draft')"), "Nexus draft")
     await first.bar.executeJavaScript("window.desktopTabs.select('local-two')")
     assert.equal(first.shell.active(), local)
     await first.bar.executeJavaScript("window.desktopTabs.select('site')")

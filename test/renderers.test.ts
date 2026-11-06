@@ -13,6 +13,8 @@ afterEach(async () => {
 test("shares desktop and agent dependencies while preserving branch aliases, themes, and lazy imports", async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "desktop-tab-renderers-")))
   directories.push(directory)
+  const agents = ["7777", "plm-meeting", "nexus-ui"]
+  const renderers = ["desktop", ...agents]
 
   await Bun.write(
     join(directory, "desktop-tab/renderer.vite.ts"),
@@ -26,7 +28,7 @@ test("shares desktop and agent dependencies while preserving branch aliases, the
   await Promise.all([
     Bun.write(join(directory, "desktop-tab/package.json"), '{"type":"module"}'),
     Bun.write(join(directory, "shared.ts"), "export const shared = Math.random()"),
-    ...["desktop", "7777", "plm-meeting"].flatMap((name) => [
+    ...renderers.flatMap((name) => [
       Bun.write(
         join(directory, name, "index.html"),
         '<!doctype html><html><head><link rel="icon" href="/favicon.svg"><script id="oc-theme-preload-script" src="/oc-theme-preload.js"></script></head><body><script type="module" src="/src/entry.tsx"></script></body></html>',
@@ -67,13 +69,13 @@ test("shares desktop and agent dependencies while preserving branch aliases, the
   )
 
   const manifest: Manifest = await Bun.file(join(output, ".vite/manifest.json")).json()
-  const pages = ["index.html", "sigma-agents/7777.html", "sigma-agents/plm-meeting.html"]
+  const pages = ["index.html", ...agents.map((name) => `sigma-agents/${name}.html`)]
   const shared = manifest[pages[0]!]!.imports!.filter((id) =>
     pages.every((page) => manifest[page]!.imports!.includes(id)),
   )
   expect(shared.length).toBeGreaterThan(0)
 
-  for (const [index, name] of ["desktop", "7777", "plm-meeting"].entries()) {
+  for (const [index, name] of renderers.entries()) {
     const entry = manifest[pages[index]!]!
     const html = await Bun.file(join(output, pages[index]!)).text()
     expect(await Bun.file(join(output, entry.file)).text()).toContain(`${name} renderer`)
