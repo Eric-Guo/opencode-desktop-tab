@@ -4,8 +4,10 @@ import type { DesktopExtensionServices } from "@opencode/desktop/extension"
 import type { MainContext } from "@opencode/plugin/gui/main"
 import { Settings } from "../shared/settings"
 import type { SearchProvider } from "../shared/settings"
+import { createNexusSettings } from "./nexus-settings"
 
 export function setup(ctx: MainContext, host: DesktopExtensionServices) {
+  const nexus = createNexusSettings(ctx.storage)
   const search = (signal: AbortSignal, provider?: SearchProvider) =>
     Effect.runPromise(
       Effect.gen(function* () {
@@ -22,6 +24,9 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices) {
     set: (provider, caller) => search(caller.signal, provider),
     getProxy: () => host.proxy?.get() ?? null,
     setProxy: (settings) => host.proxy?.set(settings) ?? null,
+    getNexus: nexus.get,
+    setNexus: nexus.set,
+    resetNexus: nexus.reset,
     restart: () => host.proxy?.restart(),
   })
 }

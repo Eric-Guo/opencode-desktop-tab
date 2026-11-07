@@ -26,6 +26,26 @@ const ProxyResult = Schema.Union([
   Schema.Struct({ ok: Schema.Literal(false), error: Schema.Literals(["invalid", "storage"]) }),
 ])
 
+export const NexusUpdate = Schema.Struct({
+  home: Schema.String,
+  token: Schema.optional(Schema.NullOr(Schema.String)),
+})
+export type NexusUpdate = typeof NexusUpdate.Type
+
+const NexusStatus = Schema.Struct({
+  home: Schema.String,
+  effectiveHome: Schema.String,
+  savedToken: Schema.Boolean,
+  tokenSource: Schema.Literals(["saved", "environment", "missing"]),
+})
+export type NexusStatus = typeof NexusStatus.Type
+
+const NexusResult = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true), value: NexusStatus }),
+  Schema.Struct({ ok: Schema.Literal(false), error: Schema.Literals(["home", "encryption", "storage"]) }),
+])
+export type NexusResult = typeof NexusResult.Type
+
 export const Settings = Ipc.define({
   id: "sigmaagents.settings",
   methods: {
@@ -33,6 +53,9 @@ export const Settings = Ipc.define({
     set: { input: SearchProvider, output: SearchSettings },
     getProxy: { output: Schema.NullOr(ProxyStatus) },
     setProxy: { input: ProxySettings, output: Schema.NullOr(ProxyResult) },
+    getNexus: { output: NexusStatus },
+    setNexus: { input: NexusUpdate, output: NexusResult },
+    resetNexus: { output: NexusResult },
     restart: {},
   },
 })

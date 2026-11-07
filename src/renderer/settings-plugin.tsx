@@ -30,6 +30,12 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
         description: ctx.t("proxyDescription"),
         keywords: "HTTP HTTPS proxy network",
       },
+      {
+        id: "sigma-nexus",
+        title: ctx.t("nexusTitle"),
+        description: ctx.t("nexusDescription"),
+        keywords: "Nexus rho NEXUS_MEMBER_TOKEN RHO_HOME token",
+      },
     ],
     render: () => (
       <Suspense>

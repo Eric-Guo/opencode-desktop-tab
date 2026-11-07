@@ -146,7 +146,7 @@ For an unrelated renderer that cannot join the shared SigmaAgents build, add its
 
 Paths are relative to this extension checkout; each `builds` value names that project's package script. Point the tab's `html` at `my-renderer/index.html`. A second agent that reuses an existing bundle needs only its tab configuration, with no additional build entry. Web tabs need no renderer build or packaged asset entry.
 
-The `nexus-ui` tab loads `sigma-agents/nexus-ui.html` in the persistent `persist:desktop-tab-nexus-ui` partition. Its bridge connects through the local rho daemon using `NEXUS_MEMBER_TOKEN` from the desktop environment.
+The `nexus-ui` tab loads `sigma-agents/nexus-ui.html` in the persistent `persist:desktop-tab-nexus-ui` partition. Its bridge connects through the local rho daemon using the member token and optional rho home directory in **SigmaAgents settings → Nexus**. Saved values override `NEXUS_MEMBER_TOKEN` and `RHO_HOME` from the desktop environment; rho supplies the backend URL, workspace, agent, and model.
 
 The distribution's `7777` and `cybros-bi` tabs use the `7777` checkout on `main`, including its ECharts display.
 The `plm-meeting` tab retains its own branch's meeting UI. The tab configuration loads `sigma-agents/7777.html`
@@ -215,6 +215,24 @@ This checkout is ignored by the parent repository. Configure its Git remote when
 Tests cover configuration, view lifetimes, site policy, SSO behavior, and actual sandboxed Electron IPC with temporary profiles and local fixture sites. The Electron smoke test never uses the installed desktop profile or the live background service. Its rejected-sender and rejected-origin log messages are expected assertions. Live THAPE account authentication and Windows/Linux native window behavior still need release QA.
 
 ## SigmaAgents settings
+
+The **Nexus** section configures the bundled Nexus tab without a source checkout or `.env.local`.
+Enter a Human member-plane token from Nexus personal token settings and, optionally, the rho home
+directory. Absolute paths and `~/` paths are accepted. An empty home uses the desktop environment's
+`RHO_HOME`, then `~/.rho`. Saving works while rho or Nexus is offline. Reopen or reload the Nexus tab
+to reconnect; neither desktop nor rho needs restarting.
+
+The password field is always empty when settings load. Leaving it empty preserves the saved token;
+**Clear saved token** takes effect when you save and restores environment fallback. **Reset to defaults**
+removes both saved overrides immediately. The page shows whether the current token is saved, inherited
+from the environment, or missing, and preserves unsaved edits when focus returns.
+
+Settings use the existing main-plugin SQLite store (`plugin.sigmaagents`, key `nexus`). Tokens are encrypted
+with Electron `safeStorage`; saving a token fails when secure storage is unavailable, including Linux's
+`basic_text` backend. Settings responses contain status only. The Nexus renderer receives neither the
+member token nor rho's control bearer. The bridge reads this record through the existing host storage
+contract on every request, including before the settings plugin activates after launch.
+
 
 The sidebar settings control opens **SigmaAgents settings** inside OpenCode's original settings
 surface. The same page appears in the settings navigation and its search-provider and proxy sections

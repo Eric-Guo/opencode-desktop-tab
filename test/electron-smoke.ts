@@ -32,6 +32,7 @@ import { proxyFixture } from "../../desktop/test/fixture/proxy"
 import { emitIpcEvent } from "../../desktop/src/main/ipc-events"
 import { MenuCommandTriggered } from "../../desktop/src/shared/ipc-rpc/events"
 import { createMockServerHandler } from "../../app/e2e/utils/mock-server"
+import { nexusFixture, verifyNexusSettings } from "./nexus"
 // The shared API harness uses the probe's global declaration.
 import type {} from "../../app/e2e/utils/visual-stability/probe"
 
@@ -44,6 +45,7 @@ process.env.OPENCODE_CONFIG_DIR = directory
 delete process.env.XDG_CONFIG_HOME
 delete process.env.THAPE_SSO_BEARER_API_KEY
 delete process.env.NEXUS_MEMBER_TOKEN
+delete process.env.RHO_HOME
 registerRendererScheme()
 async function main() {
   console.info("Electron fixture process", { pid: process.pid, executable: process.execPath, profile: directory })
@@ -276,6 +278,7 @@ async function main() {
     }),
   )
   await app.whenReady()
+  const nexusBackend = await nexusFixture(directory, database.db)
   await verifyProxyNetwork()
   registerRendererProtocol(rendererRoot)
   console.info("Electron fixture: app ready")
@@ -517,6 +520,7 @@ async function main() {
       "proxy settings loaded",
     )
     failure = true
+    await verifyNexusSettings(settings, storage, nexusBackend)
     await settings.executeJavaScript(`
       document.querySelector('#proxy-mode').value = 'manual';
       document.querySelector('#proxy-mode').dispatchEvent(new Event('input', {bubbles:true}));
@@ -880,9 +884,13 @@ async function main() {
         await settings.executeJavaScript("document.querySelector('#proxy-title').textContent"),
         language.locale === "zh" ? "网络代理" : "Network proxy",
       )
+      assert.equal(
+        await settings.executeJavaScript("document.querySelector('label[for=nexus-token]').textContent"),
+        language.locale === "zh" ? "成员令牌（NEXUS_MEMBER_TOKEN）" : "Member token (NEXUS_MEMBER_TOKEN)",
+      )
       assert.deepEqual(
         await settings.executeJavaScript(
-          "[document.querySelector('#search-title'),document.querySelector('#save'),document.querySelector('#retry'),...document.querySelectorAll('.sigma-settings dt')].map(element => element.textContent)",
+          "[document.querySelector('#search-title'),document.querySelector('#save'),document.querySelector('#retry'),...document.querySelectorAll('[data-action=sigma-search] dt')].map(element => element.textContent)",
         ),
         language.labels,
       )
@@ -1067,6 +1075,13 @@ async function main() {
       sessionDirectory: "meeting.directory",
       promptDraft: "meeting.draft",
     })
+    await settings.executeJavaScript(
+      `window.fixtureRpc('PluginCall', ${JSON.stringify({
+        ipc: "sigmaagents.settings",
+        method: "setNexus",
+        input: { home: nexusBackend.home, token: "member-fixture" },
+      })})`,
+    )
     await first.bar.executeJavaScript("window.desktopTabs.select('nexus-ui')")
     const nexus = first.shell.active()
     await loaded(nexus)
@@ -1075,8 +1090,12 @@ async function main() {
     const connection = await nexus.executeJavaScript(`fetch('/api/7777/connection').then(async (response) => ({
       status: response.status, body: await response.json(),
     }))`)
-    assert.equal(connection.status, 503)
-    assert.match(connection.body.error, /NEXUS_MEMBER_TOKEN/)
+    assert.equal(connection.status, 200)
+    assert.equal(connection.body.workspace, "Fixture workspace")
+    assert.equal(await nexus.executeJavaScript("typeof window.electron"), "undefined")
+    assert(!JSON.stringify(connection).includes("member-fixture"))
+    await settings.executeJavaScript("window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'resetNexus'})")
+    assert.equal(await nexus.executeJavaScript("fetch('/api/7777/connection').then(response => response.status)"), 503)
     await nexus.executeJavaScript("localStorage.setItem('draft', 'Nexus draft')")
     for (const id of ["7777", "plm-meeting"]) {
       await first.bar.executeJavaScript(`window.desktopTabs.select('${id}')`)
@@ -1123,6 +1142,13 @@ async function main() {
       () =>
         rogue.webContents.executeJavaScript(
           "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'set',input:'exa'})",
+        ),
+      /plugin.caller.invalid/,
+    )
+    await assert.rejects(
+      () =>
+        rogue.webContents.executeJavaScript(
+          "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'getNexus'})",
         ),
       /plugin.caller.invalid/,
     )
@@ -1217,6 +1243,7 @@ async function main() {
     )
     BrowserWindow.getAllWindows().forEach((win) => win.destroy())
     storage.close()
+    nexusBackend.close()
     database.close()
     await api.dispose()
     server.closeAllConnections()

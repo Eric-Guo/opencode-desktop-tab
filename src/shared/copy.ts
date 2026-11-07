@@ -45,6 +45,30 @@ const en = {
   proxyFailed: "Could not load or save proxy settings. Retry to continue.",
   proxyUnavailable: "Proxy settings require a newer desktop host.",
   proxyRestarting: "Restarting…",
+  nexusTitle: "Nexus",
+  nexusDescription:
+    "Connect the Nexus tab using your personal member token and local rho daemon. rho supplies the Nexus URL, workspace, agent, and model.",
+  nexusToken: "Member token (NEXUS_MEMBER_TOKEN)",
+  nexusTokenHint:
+    "Use a Human member-plane token from Nexus personal token settings. Leave this field empty to keep the current token. Saved tokens are encrypted on this device.",
+  nexusTokenSaved: "Using the saved token.",
+  nexusTokenEnvironment: "Using NEXUS_MEMBER_TOKEN from the desktop environment.",
+  nexusTokenMissing: "No member token is configured.",
+  nexusClearToken: "Clear saved token",
+  nexusKeepToken: "Keep saved token",
+  nexusClearPending: "Saving will clear the saved token and use the environment token, if present.",
+  nexusHome: "rho home directory (RHO_HOME)",
+  nexusHomeHint:
+    "Enter an absolute path or a path beginning with ~/. Leave empty to use RHO_HOME from the desktop environment, then ~/.rho.",
+  nexusEffectiveHome: "Current rho home directory",
+  nexusSave: "Save Nexus settings",
+  nexusReset: "Reset to defaults",
+  nexusLoading: "Loading Nexus settings…",
+  nexusSaving: "Saving Nexus settings…",
+  nexusSaved: "Saved. Reopen or reload the Nexus tab to reconnect with these settings.",
+  nexusInvalidHome: "Enter an absolute directory path or a path beginning with ~/.",
+  nexusEncryption: "Secure credential storage is unavailable. The token was not saved.",
+  nexusFailed: "Could not load or save Nexus settings. Retry to continue.",
 }
 
 const zh = {
@@ -88,6 +112,27 @@ const zh = {
   proxyFailed: "无法加载或保存代理设置。请重试。",
   proxyUnavailable: "代理设置需要更新版本的桌面应用。",
   proxyRestarting: "正在重启…",
+  nexusTitle: "Nexus",
+  nexusDescription: "使用个人成员令牌和本地 rho 服务连接 Nexus 标签页。Nexus 地址、工作区、智能体和模型由 rho 提供。",
+  nexusToken: "成员令牌（NEXUS_MEMBER_TOKEN）",
+  nexusTokenHint: "请使用 Nexus 个人令牌设置中的 Human 成员令牌。留空可保留当前令牌。保存的令牌会在此设备上加密存储。",
+  nexusTokenSaved: "正在使用已保存的令牌。",
+  nexusTokenEnvironment: "正在使用桌面应用环境变量 NEXUS_MEMBER_TOKEN 中的令牌。",
+  nexusTokenMissing: "尚未配置成员令牌。",
+  nexusClearToken: "清除已保存的令牌",
+  nexusKeepToken: "保留已保存的令牌",
+  nexusClearPending: "保存后将清除已保存的令牌，并使用环境变量中的令牌（如果有）。",
+  nexusHome: "rho 主目录（RHO_HOME）",
+  nexusHomeHint: "请输入绝对路径或以 ~/ 开头的路径。留空时优先使用桌面应用环境变量 RHO_HOME，否则使用 ~/.rho。",
+  nexusEffectiveHome: "当前 rho 主目录",
+  nexusSave: "保存 Nexus 设置",
+  nexusReset: "恢复默认设置",
+  nexusLoading: "正在加载 Nexus 设置…",
+  nexusSaving: "正在保存 Nexus 设置…",
+  nexusSaved: "已保存。请重新打开或刷新 Nexus 标签页，以使用这些设置重新连接。",
+  nexusInvalidHome: "请输入绝对目录路径或以 ~/ 开头的路径。",
+  nexusEncryption: "安全凭据存储不可用。令牌未保存。",
+  nexusFailed: "无法加载或保存 Nexus 设置。请重试。",
 } satisfies Record<keyof typeof en, string>
 
 export const copy = {

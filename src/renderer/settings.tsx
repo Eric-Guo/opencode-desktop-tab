@@ -4,7 +4,7 @@ import { createLatest, usePlugin } from "@opencode/plugin/gui"
 import { Button } from "@opencode/ui/button"
 import { Schema } from "effect"
 import { Settings, SearchProvider } from "../shared/settings"
-import type { SearchSettings } from "../shared/settings"
+import type { NexusStatus, SearchSettings } from "../shared/settings"
 import type definition from "../shared/plugin"
 import type { DesktopProxySettings } from "@opencode/desktop/extension"
 import type { settingsMessages } from "../shared/copy"
@@ -344,7 +344,180 @@ function SettingsForm() {
           </p>
           <p>{ctx.t("proxyRestartNote")}</p>
         </section>
+        <NexusSettingsForm />
       </div>
     </>
+  )
+}
+
+function NexusSettingsForm() {
+  const ctx = usePlugin<typeof definition>()
+  const api = ctx.main(Settings)
+  const owner = new AbortController()
+  const signal = AbortSignal.any([ctx.signal, owner.signal])
+  const [state, setState] = createStore({
+    revision: 0,
+    status: undefined as NexusStatus | undefined,
+    home: "",
+    token: "",
+    clear: false,
+    dirty: false,
+    busy: false,
+    message: "" as keyof typeof settingsMessages.en | "",
+  })
+
+  onCleanup(() => owner.abort())
+
+  function apply(status: NexusStatus, saved: boolean) {
+    setState({ status, home: status.home, token: "", clear: false, dirty: false, message: saved ? "nexusSaved" : "" })
+  }
+
+  createLatest(
+    () => state.revision,
+    (_revision, signal) => {
+      setState({ busy: true, message: "nexusLoading" })
+
+      return api
+        .getNexus({ signal })
+        .then((status) => {
+          if (!signal.aborted) apply(status, false)
+        })
+        .catch(() => {
+          if (!signal.aborted) setState("message", "nexusFailed")
+        })
+        .finally(() => {
+          if (!signal.aborted) setState("busy", false)
+        })
+    },
+  )
+
+  function save(reset = false) {
+    if (state.busy) return
+
+    setState({ busy: true, message: "nexusSaving" })
+    const result = reset
+      ? api.resetNexus({ signal })
+      : api.setNexus(
+          { home: state.home, ...(state.clear ? { token: null } : state.token.trim() ? { token: state.token } : {}) },
+          { signal },
+        )
+
+    void result
+      .then((result) => {
+        if (signal.aborted) return
+        if (result.ok) return apply(result.value, true)
+
+        setState(
+          "message",
+          result.error === "home"
+            ? "nexusInvalidHome"
+            : result.error === "encryption"
+              ? "nexusEncryption"
+              : "nexusFailed",
+        )
+      })
+      .catch(() => {
+        if (!signal.aborted) setState("message", "nexusFailed")
+      })
+      .finally(() => {
+        if (!signal.aborted) setState("busy", false)
+      })
+  }
+
+  const refresh = () => {
+    if (!state.busy && !state.dirty) setState("revision", (value) => value + 1)
+  }
+
+  onMount(() => window.addEventListener("focus", refresh))
+  onCleanup(() => window.removeEventListener("focus", refresh))
+
+  return (
+    <section class="settings-section" data-action="sigma-nexus" aria-labelledby="nexus-title">
+      <h3 id="nexus-title" class="settings-section-title">
+        {ctx.t("nexusTitle")}
+      </h3>
+      <p>{ctx.t("nexusDescription")}</p>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          save()
+        }}
+      >
+        <div class="sigma-settings-field">
+          <label for="nexus-token">{ctx.t("nexusToken")}</label>
+          <input
+            id="nexus-token"
+            type="password"
+            autocomplete="new-password"
+            spellcheck={false}
+            aria-describedby="nexus-token-hint"
+            value={state.token}
+            disabled={state.busy || !state.status}
+            onInput={(event) => setState({ token: event.currentTarget.value, clear: false, dirty: true, message: "" })}
+          />
+          <p id="nexus-token-hint">{ctx.t("nexusTokenHint")}</p>
+          <Show when={state.status}>
+            {(status) => (
+              <p id="nexus-token-source">
+                {ctx.t(
+                  status().tokenSource === "saved"
+                    ? "nexusTokenSaved"
+                    : status().tokenSource === "environment"
+                      ? "nexusTokenEnvironment"
+                      : "nexusTokenMissing",
+                )}
+              </p>
+            )}
+          </Show>
+          <Show when={state.clear}>
+            <p>{ctx.t("nexusClearPending")}</p>
+          </Show>
+          <Button
+            id="nexus-clear-token"
+            type="button"
+            disabled={state.busy || !state.status?.savedToken}
+            onClick={() => setState({ clear: !state.clear, token: "", dirty: true, message: "" })}
+          >
+            {ctx.t(state.clear ? "nexusKeepToken" : "nexusClearToken")}
+          </Button>
+        </div>
+        <div class="sigma-settings-field">
+          <label for="nexus-home">{ctx.t("nexusHome")}</label>
+          <input
+            id="nexus-home"
+            autocomplete="off"
+            spellcheck={false}
+            aria-describedby="nexus-home-hint"
+            placeholder="~/.rho"
+            value={state.home}
+            disabled={state.busy || !state.status}
+            onInput={(event) => setState({ home: event.currentTarget.value, dirty: true, message: "" })}
+          />
+          <p id="nexus-home-hint">{ctx.t("nexusHomeHint")}</p>
+        </div>
+        <Show when={state.status}>
+          {(status) => (
+            <dl>
+              <dt>{ctx.t("nexusEffectiveHome")}</dt>
+              <dd id="nexus-effective-home">{status().effectiveHome}</dd>
+            </dl>
+          )}
+        </Show>
+        <div class="sigma-settings-controls">
+          <Button id="nexus-save" type="submit" variant="submit" disabled={state.busy || !state.status || !state.dirty}>
+            {ctx.t("nexusSave")}
+          </Button>
+          <Button id="nexus-reset" type="button" disabled={state.busy || !state.status} onClick={() => save(true)}>
+            {ctx.t("nexusReset")}
+          </Button>
+          <Button id="nexus-retry" type="button" disabled={state.busy || state.dirty} onClick={refresh}>
+            {ctx.t("retry")}
+          </Button>
+        </div>
+      </form>
+      <p id="nexus-status" role="status" aria-live="polite">
+        {state.message && ctx.t(state.message)}
+      </p>
+    </section>
   )
 }
