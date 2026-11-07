@@ -1,7 +1,9 @@
-import { For, Show, createMemo, onCleanup, onMount } from "solid-js"
+import { Show, createMemo, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createLatest, usePlugin } from "@opencode/plugin/gui"
 import { Button } from "@opencode/ui/button"
+import { Select } from "@opencode/ui/select"
+import { TextInput } from "@opencode/ui/text-input"
 import { Schema } from "effect"
 import { Settings, SearchProvider } from "../shared/settings"
 import type { NexusStatus, SearchSettings } from "../shared/settings"
@@ -27,7 +29,18 @@ export default function SigmaSettings() {
 
 function SettingsForm() {
   const ctx = usePlugin<typeof definition>()
+  const ui = ctx.ui
   const api = ctx.main(Settings)
+
+  const proxyModes = createMemo(
+    () =>
+      [
+        { id: "default", name: ctx.t("proxyDefault") },
+        { id: "manual", name: ctx.t("proxyManual") },
+        { id: "direct", name: ctx.t("proxyDirect") },
+      ] satisfies { id: DesktopProxySettings["mode"]; name: string }[],
+  )
+
   const owner = new AbortController()
   const signal = AbortSignal.any([ctx.signal, owner.signal])
   const [reads, setReads] = createStore({ search: 1, proxy: 1 })
@@ -192,166 +205,183 @@ function SettingsForm() {
   onCleanup(() => window.removeEventListener("focus", refresh))
 
   return (
-    <>
-      <div class="settings-tab-header">
-        <div class="settings-tab-header-row">
-          <h2 class="settings-tab-title">{ctx.t("sigmaSettings")}</h2>
-        </div>
-      </div>
-      <div class="settings-tab-body settings-tab-body--sectioned sigma-settings">
-        <section class="settings-section" data-action="sigma-search" aria-labelledby="search-title">
-          <h3 id="search-title" class="settings-section-title">
-            {ctx.t("searchTitle")}
-          </h3>
-          <p id="search-description">{ctx.t("searchDescription")}</p>
-          <div class="sigma-settings-controls">
-            <select
-              id="provider"
-              aria-labelledby="search-title"
-              aria-describedby="search-description"
-              disabled={state.busy || !state.available}
-              value={state.selected}
-              onChange={(event) => setState("selected", event.currentTarget.value)}
-            >
-              <For each={state.search?.providers}>
-                {(provider) => (
-                  <option value={provider.id} selected={provider.id === state.selected}>
-                    {provider.name}
-                  </option>
-                )}
-              </For>
-            </select>
-            <Button
-              id="save"
-              variant="submit"
-              disabled={state.busy || !state.available || !state.selected}
-              onClick={() => load(state.selected)}
-            >
-              {ctx.t("searchSave")}
-            </Button>
-            <Button id="retry" disabled={state.busy} onClick={() => load()}>
-              {ctx.t("retry")}
-            </Button>
-          </div>
-          <p id="status" role="status" aria-live="polite">
-            {state.message && ctx.t(state.message)}
-          </p>
-          <dl>
-            <dt>{ctx.t("searchEffective")}</dt>
-            <dd id="effective">{state.search?.selection || "—"}</dd>
-            <dt>{ctx.t("searchFile")}</dt>
-            <dd id="file">{state.search?.file}</dd>
-            <dt>{ctx.t("searchSource")}</dt>
-            <dd id="source">{state.search?.source ?? "—"}</dd>
-          </dl>
-          <p id="search-credentials">{ctx.t("searchCredentialNote")}</p>
-        </section>
-        <section class="settings-section" data-action="sigma-proxy" aria-labelledby="proxy-title">
-          <h3 id="proxy-title" class="settings-section-title">
-            {ctx.t("proxyTitle")}
-          </h3>
-          <p>{ctx.t("proxyDescription")}</p>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault()
-              loadProxy(true)
-            }}
-          >
-            <div class="sigma-settings-field">
-              <label for="proxy-mode">{ctx.t("proxyMode")}</label>
-              <select
-                id="proxy-mode"
-                disabled={state.proxy.busy || !state.proxy.available}
-                value={state.proxy.mode}
-                onInput={(event) =>
-                  setState("proxy", {
-                    mode: event.currentTarget.value as DesktopProxySettings["mode"],
-                    dirty: true,
-                    message: "",
-                  })
-                }
-              >
-                <option value="default">{ctx.t("proxyDefault")}</option>
-                <option value="manual">{ctx.t("proxyManual")}</option>
-                <option value="direct">{ctx.t("proxyDirect")}</option>
-              </select>
-            </div>
-            <div class="sigma-settings-field">
-              <label for="proxy-url">{ctx.t("proxyUrl")}</label>
-              <input
-                id="proxy-url"
-                type="url"
-                autocomplete="off"
-                spellcheck={false}
-                aria-describedby="proxy-url-hint"
-                placeholder={ctx.t("proxyUrlPlaceholder")}
-                value={state.proxy.url}
-                disabled={state.proxy.busy || !state.proxy.available || state.proxy.mode !== "manual"}
-                onInput={(event) => setState("proxy", { url: event.currentTarget.value, dirty: true, message: "" })}
-              />
-              <p id="proxy-url-hint">{ctx.t("proxyUrlHint")}</p>
-            </div>
-            <div class="sigma-settings-field">
-              <label for="proxy-bypass">{ctx.t("proxyBypass")}</label>
-              <input
-                id="proxy-bypass"
-                autocomplete="off"
-                spellcheck={false}
-                aria-describedby="proxy-bypass-hint"
-                placeholder={ctx.t("proxyBypassPlaceholder")}
-                value={state.proxy.bypass}
-                disabled={state.proxy.busy || !state.proxy.available || state.proxy.mode !== "manual"}
-                onInput={(event) => setState("proxy", { bypass: event.currentTarget.value, dirty: true, message: "" })}
-              />
-              <p id="proxy-bypass-hint">{ctx.t("proxyBypassHint")}</p>
-            </div>
-            <div class="sigma-settings-controls">
-              <Button
-                id="proxy-save"
-                type="submit"
-                variant="submit"
-                disabled={
-                  state.proxy.busy ||
-                  !state.proxy.available ||
-                  !state.proxy.dirty ||
-                  (state.proxy.mode === "manual" && !state.proxy.url.trim())
-                }
-              >
-                {ctx.t("proxySave")}
-              </Button>
-              <Button
-                id="proxy-retry"
-                type="button"
-                disabled={state.proxy.busy || state.proxy.dirty}
-                onClick={() => loadProxy()}
-              >
-                {ctx.t("retry")}
-              </Button>
-              <Show when={state.proxy.restart}>
+    <div class="sigma-settings">
+      <ui.SettingsLayout title={ctx.t("sigmaSettings")}>
+        <ui.SettingsSection
+          footer={
+            <div class="sigma-settings-footer">
+              <div class="sigma-settings-controls">
                 <Button
-                  id="proxy-restart"
-                  type="button"
-                  disabled={state.proxy.busy || state.proxy.dirty}
-                  onClick={restart}
+                  id="save"
+                  variant="submit"
+                  disabled={state.busy || !state.available || !state.selected}
+                  onClick={() => load(state.selected)}
                 >
-                  {ctx.t("proxyRestart")}
+                  {ctx.t("searchSave")}
                 </Button>
-              </Show>
+                <Button id="retry" disabled={state.busy} onClick={() => load()}>
+                  {ctx.t("retry")}
+                </Button>
+              </div>
+              <p id="status" role="status" aria-live="polite">
+                {state.message && ctx.t(state.message)}
+              </p>
+              <p id="search-credentials">{ctx.t("searchCredentialNote")}</p>
             </div>
-          </form>
-          <p id="proxy-status" role="status" aria-live="polite">
-            {state.proxy.message && ctx.t(state.proxy.message)}
-          </p>
-          <p>{ctx.t("proxyRestartNote")}</p>
-        </section>
+          }
+        >
+          <ui.SettingsRow
+            id="sigma-search"
+            title={<span id="search-title">{ctx.t("searchTitle")}</span>}
+            description={<span id="search-description">{ctx.t("searchDescription")}</span>}
+          >
+            <div id="provider" role="group" aria-labelledby="search-title" aria-describedby="search-description">
+              <Select
+                aria-labelledby="search-title"
+                options={[...(state.search?.providers ?? [])]}
+                current={state.search?.providers.find((provider) => provider.id === state.selected)}
+                value={(provider) => provider.id}
+                label={(provider) => provider.name}
+                placement="bottom-end"
+                gutter={6}
+                disabled={state.busy || !state.available}
+                onSelect={(provider) => provider && setState("selected", provider.id)}
+              />
+            </div>
+          </ui.SettingsRow>
+          <ui.SettingsRow title={ctx.t("searchEffective")}>
+            <span id="effective" class="sigma-settings-value">
+              {state.search?.selection || "—"}
+            </span>
+          </ui.SettingsRow>
+          <ui.SettingsRow title={ctx.t("searchFile")}>
+            <code id="file" class="sigma-settings-value">
+              {state.search?.file}
+            </code>
+          </ui.SettingsRow>
+          <ui.SettingsRow title={ctx.t("searchSource")}>
+            <code id="source" class="sigma-settings-value">
+              {state.search?.source ?? "—"}
+            </code>
+          </ui.SettingsRow>
+        </ui.SettingsSection>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault()
+            loadProxy(true)
+          }}
+        >
+          <ui.SettingsSection
+            title={ctx.t("proxyTitle")}
+            footer={
+              <div class="sigma-settings-footer">
+                <div class="sigma-settings-controls">
+                  <Button
+                    id="proxy-save"
+                    type="submit"
+                    variant="submit"
+                    disabled={
+                      state.proxy.busy ||
+                      !state.proxy.available ||
+                      !state.proxy.dirty ||
+                      (state.proxy.mode === "manual" && !state.proxy.url.trim())
+                    }
+                  >
+                    {ctx.t("proxySave")}
+                  </Button>
+                  <Button
+                    id="proxy-retry"
+                    type="button"
+                    disabled={state.proxy.busy || state.proxy.dirty}
+                    onClick={() => loadProxy()}
+                  >
+                    {ctx.t("retry")}
+                  </Button>
+                  <Show when={state.proxy.restart}>
+                    <Button
+                      id="proxy-restart"
+                      type="button"
+                      disabled={state.proxy.busy || state.proxy.dirty}
+                      onClick={restart}
+                    >
+                      {ctx.t("proxyRestart")}
+                    </Button>
+                  </Show>
+                </div>
+                <p id="proxy-status" role="status" aria-live="polite">
+                  {state.proxy.message && ctx.t(state.proxy.message)}
+                </p>
+                <p>{ctx.t("proxyRestartNote")}</p>
+              </div>
+            }
+          >
+            <ui.SettingsRow
+              id="sigma-proxy"
+              title={<span id="proxy-mode-title">{ctx.t("proxyMode")}</span>}
+              description={ctx.t("proxyDescription")}
+            >
+              <div id="proxy-mode">
+                <Select
+                  aria-labelledby="proxy-mode-title"
+                  options={proxyModes()}
+                  current={proxyModes().find((mode) => mode.id === state.proxy.mode)}
+                  value={(mode) => mode.id}
+                  label={(mode) => mode.name}
+                  placement="bottom-end"
+                  gutter={6}
+                  disabled={state.proxy.busy || !state.proxy.available}
+                  onSelect={(mode) => mode && setState("proxy", { mode: mode.id, dirty: true, message: "" })}
+                />
+              </div>
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              title={<label for="proxy-url">{ctx.t("proxyUrl")}</label>}
+              description={<span id="proxy-url-hint">{ctx.t("proxyUrlHint")}</span>}
+            >
+              <div class="sigma-settings-field">
+                <TextInput
+                  id="proxy-url"
+                  type="url"
+                  autocomplete="off"
+                  spellcheck={false}
+                  aria-describedby="proxy-url-hint"
+                  placeholder={ctx.t("proxyUrlPlaceholder")}
+                  value={state.proxy.url}
+                  disabled={state.proxy.busy || !state.proxy.available || state.proxy.mode !== "manual"}
+                  onInput={(event) => setState("proxy", { url: event.currentTarget.value, dirty: true, message: "" })}
+                />
+              </div>
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              title={<label for="proxy-bypass">{ctx.t("proxyBypass")}</label>}
+              description={<span id="proxy-bypass-hint">{ctx.t("proxyBypassHint")}</span>}
+            >
+              <div class="sigma-settings-field">
+                <TextInput
+                  id="proxy-bypass"
+                  autocomplete="off"
+                  spellcheck={false}
+                  aria-describedby="proxy-bypass-hint"
+                  placeholder={ctx.t("proxyBypassPlaceholder")}
+                  value={state.proxy.bypass}
+                  disabled={state.proxy.busy || !state.proxy.available || state.proxy.mode !== "manual"}
+                  onInput={(event) =>
+                    setState("proxy", { bypass: event.currentTarget.value, dirty: true, message: "" })
+                  }
+                />
+              </div>
+            </ui.SettingsRow>
+          </ui.SettingsSection>
+        </form>
         <NexusSettingsForm />
-      </div>
-    </>
+      </ui.SettingsLayout>
+    </div>
   )
 }
 
 function NexusSettingsForm() {
   const ctx = usePlugin<typeof definition>()
+  const ui = ctx.ui
   const api = ctx.main(Settings)
   const owner = new AbortController()
   const signal = AbortSignal.any([ctx.signal, owner.signal])
@@ -432,92 +462,114 @@ function NexusSettingsForm() {
   onCleanup(() => window.removeEventListener("focus", refresh))
 
   return (
-    <section class="settings-section" data-action="sigma-nexus" aria-labelledby="nexus-title">
-      <h3 id="nexus-title" class="settings-section-title">
-        {ctx.t("nexusTitle")}
-      </h3>
-      <p>{ctx.t("nexusDescription")}</p>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault()
-          save()
-        }}
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        save()
+      }}
+    >
+      <ui.SettingsSection
+        title={ctx.t("nexusTitle")}
+        footer={
+          <div class="sigma-settings-footer">
+            <div class="sigma-settings-controls">
+              <Button
+                id="nexus-clear-token"
+                type="button"
+                disabled={state.busy || !state.status?.savedToken}
+                onClick={() => setState({ clear: !state.clear, token: "", dirty: true, message: "" })}
+              >
+                {ctx.t(state.clear ? "nexusKeepToken" : "nexusClearToken")}
+              </Button>
+              <Button
+                id="nexus-save"
+                type="submit"
+                variant="submit"
+                disabled={state.busy || !state.status || !state.dirty}
+              >
+                {ctx.t("nexusSave")}
+              </Button>
+              <Button id="nexus-reset" type="button" disabled={state.busy || !state.status} onClick={() => save(true)}>
+                {ctx.t("nexusReset")}
+              </Button>
+              <Button id="nexus-retry" type="button" disabled={state.busy || state.dirty} onClick={refresh}>
+                {ctx.t("retry")}
+              </Button>
+            </div>
+            <p id="nexus-status" role="status" aria-live="polite">
+              {state.message && ctx.t(state.message)}
+            </p>
+            <p>{ctx.t("nexusDescription")}</p>
+          </div>
+        }
       >
-        <div class="sigma-settings-field">
-          <label for="nexus-token">{ctx.t("nexusToken")}</label>
-          <input
-            id="nexus-token"
-            type="password"
-            autocomplete="new-password"
-            spellcheck={false}
-            aria-describedby="nexus-token-hint"
-            value={state.token}
-            disabled={state.busy || !state.status}
-            onInput={(event) => setState({ token: event.currentTarget.value, clear: false, dirty: true, message: "" })}
-          />
-          <p id="nexus-token-hint">{ctx.t("nexusTokenHint")}</p>
-          <Show when={state.status}>
-            {(status) => (
-              <p id="nexus-token-source">
-                {ctx.t(
-                  status().tokenSource === "saved"
-                    ? "nexusTokenSaved"
-                    : status().tokenSource === "environment"
-                      ? "nexusTokenEnvironment"
-                      : "nexusTokenMissing",
+        <ui.SettingsRow
+          id="sigma-nexus"
+          title={<label for="nexus-token">{ctx.t("nexusToken")}</label>}
+          description={
+            <>
+              <span id="nexus-token-hint">{ctx.t("nexusTokenHint")}</span>
+              <Show when={state.status}>
+                {(status) => (
+                  <p id="nexus-token-source">
+                    {ctx.t(
+                      status().tokenSource === "saved"
+                        ? "nexusTokenSaved"
+                        : status().tokenSource === "environment"
+                          ? "nexusTokenEnvironment"
+                          : "nexusTokenMissing",
+                    )}
+                  </p>
                 )}
-              </p>
-            )}
-          </Show>
-          <Show when={state.clear}>
-            <p>{ctx.t("nexusClearPending")}</p>
-          </Show>
-          <Button
-            id="nexus-clear-token"
-            type="button"
-            disabled={state.busy || !state.status?.savedToken}
-            onClick={() => setState({ clear: !state.clear, token: "", dirty: true, message: "" })}
-          >
-            {ctx.t(state.clear ? "nexusKeepToken" : "nexusClearToken")}
-          </Button>
-        </div>
-        <div class="sigma-settings-field">
-          <label for="nexus-home">{ctx.t("nexusHome")}</label>
-          <input
-            id="nexus-home"
-            autocomplete="off"
-            spellcheck={false}
-            aria-describedby="nexus-home-hint"
-            placeholder="~/.rho"
-            value={state.home}
-            disabled={state.busy || !state.status}
-            onInput={(event) => setState({ home: event.currentTarget.value, dirty: true, message: "" })}
-          />
-          <p id="nexus-home-hint">{ctx.t("nexusHomeHint")}</p>
-        </div>
+              </Show>
+              <Show when={state.clear}>
+                <p>{ctx.t("nexusClearPending")}</p>
+              </Show>
+            </>
+          }
+        >
+          <div class="sigma-settings-field">
+            <TextInput
+              id="nexus-token"
+              type="password"
+              autocomplete="new-password"
+              spellcheck={false}
+              aria-describedby="nexus-token-hint"
+              value={state.token}
+              disabled={state.busy || !state.status}
+              onInput={(event) =>
+                setState({ token: event.currentTarget.value, clear: false, dirty: true, message: "" })
+              }
+            />
+          </div>
+        </ui.SettingsRow>
+        <ui.SettingsRow
+          title={<label for="nexus-home">{ctx.t("nexusHome")}</label>}
+          description={<span id="nexus-home-hint">{ctx.t("nexusHomeHint")}</span>}
+        >
+          <div class="sigma-settings-field">
+            <TextInput
+              id="nexus-home"
+              autocomplete="off"
+              spellcheck={false}
+              aria-describedby="nexus-home-hint"
+              placeholder="~/.rho"
+              value={state.home}
+              disabled={state.busy || !state.status}
+              onInput={(event) => setState({ home: event.currentTarget.value, dirty: true, message: "" })}
+            />
+          </div>
+        </ui.SettingsRow>
         <Show when={state.status}>
           {(status) => (
-            <dl>
-              <dt>{ctx.t("nexusEffectiveHome")}</dt>
-              <dd id="nexus-effective-home">{status().effectiveHome}</dd>
-            </dl>
+            <ui.SettingsRow title={ctx.t("nexusEffectiveHome")}>
+              <code id="nexus-effective-home" class="sigma-settings-value">
+                {status().effectiveHome}
+              </code>
+            </ui.SettingsRow>
           )}
         </Show>
-        <div class="sigma-settings-controls">
-          <Button id="nexus-save" type="submit" variant="submit" disabled={state.busy || !state.status || !state.dirty}>
-            {ctx.t("nexusSave")}
-          </Button>
-          <Button id="nexus-reset" type="button" disabled={state.busy || !state.status} onClick={() => save(true)}>
-            {ctx.t("nexusReset")}
-          </Button>
-          <Button id="nexus-retry" type="button" disabled={state.busy || state.dirty} onClick={refresh}>
-            {ctx.t("retry")}
-          </Button>
-        </div>
-      </form>
-      <p id="nexus-status" role="status" aria-live="polite">
-        {state.message && ctx.t(state.message)}
-      </p>
-    </section>
+      </ui.SettingsSection>
+    </form>
   )
 }

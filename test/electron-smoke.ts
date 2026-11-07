@@ -503,6 +503,7 @@ async function main() {
     )
     const settings = first.shell.active()
     console.info("Electron fixture: settings opened")
+    first.win.show()
     await loaded(settings)
     assert.equal(settings, first.shell.primary)
     assert.equal(first.shell.contentView!.getVisible(), true)
@@ -516,14 +517,19 @@ async function main() {
       "SigmaAgents settings",
     )
     await until(
-      () => settings.executeJavaScript("!(document.querySelector('#proxy-mode')?.disabled ?? true)"),
+      () =>
+        settings.executeJavaScript(
+          "document.querySelector('#proxy-mode [data-component=select-v2]')?.matches(':not([data-disabled])')",
+        ),
       "proxy settings loaded",
     )
     failure = true
     await verifyNexusSettings(settings, storage, nexusBackend)
+    await openSelect(settings, "#proxy-mode [data-component=select-v2]")
+    await settings.executeJavaScript(
+      `[...document.querySelectorAll('[role=option]')].find(option => option.textContent.trim() === ${JSON.stringify(copy.proxyManual)}).click()`,
+    )
     await settings.executeJavaScript(`
-      document.querySelector('#proxy-mode').value = 'manual';
-      document.querySelector('#proxy-mode').dispatchEvent(new Event('input', {bubbles:true}));
       document.querySelector('#proxy-url').value = 'http://127.0.0.1:7890';
       document.querySelector('#proxy-url').dispatchEvent(new Event('input', {bubbles:true}));
       window.dispatchEvent(new Event('focus'));
@@ -622,10 +628,27 @@ async function main() {
       return
     }
     await settings.executeJavaScript("window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'get'})")
-    assert.equal(await settings.executeJavaScript("document.querySelector('#provider').options.length"), 2)
-    await settings.executeJavaScript(
-      "document.querySelector('#provider').value = 'exa'; document.querySelector('#provider').dispatchEvent(new Event('change', {bubbles:true})); document.querySelector('#save').click()",
+
+    await openSelect(settings, "#provider [data-component=select-v2]")
+    assert.deepEqual(
+      await settings.executeJavaScript(
+        "[...document.querySelectorAll('[role=option]')].map(option => option.textContent.trim())",
+      ),
+      ["Kimi", "Exa"],
     )
+    settings.sendInputEvent({ type: "keyDown", keyCode: "Down" })
+    settings.sendInputEvent({ type: "keyUp", keyCode: "Down" })
+    settings.sendInputEvent({ type: "keyDown", keyCode: "Return" })
+    settings.sendInputEvent({ type: "keyUp", keyCode: "Return" })
+    await until(
+      () =>
+        settings.executeJavaScript(
+          "document.querySelector('#provider [data-slot=select-v2-value-text]')?.textContent.trim() === 'Exa' && !document.querySelector('#provider [data-component=select-v2]').hasAttribute('data-expanded')",
+        ),
+      "search provider selected with the keyboard",
+    )
+    await settings.executeJavaScript("document.querySelector('#save').click()")
+
     const deadline = Date.now() + 10000
     while (
       !changes.includes("exa") ||
@@ -653,7 +676,12 @@ async function main() {
       "real higher-priority override warning",
     )
     assert.equal(await settings.executeJavaScript("document.querySelector('#effective').textContent"), "searchkimi")
-    assert.equal(await settings.executeJavaScript("document.querySelector('#provider').value"), "exa")
+    assert.equal(
+      await settings.executeJavaScript(
+        "document.querySelector('#provider [data-slot=select-v2-value-text]').textContent",
+      ),
+      "Exa",
+    )
     configEntries.pop()
     await settings.executeJavaScript("document.querySelector('#retry').click()")
     await until(
@@ -785,7 +813,7 @@ async function main() {
       await until(
         () =>
           settings.executeJavaScript(
-            "document.querySelector('#provider')?.value === 'exa' && !(document.querySelector('#save')?.disabled ?? true)",
+            "document.querySelector('#provider [data-slot=select-v2-value-text]')?.textContent === 'Exa' && !(document.querySelector('#save')?.disabled ?? true)",
           ),
         "saved SigmaAgents settings",
       )
@@ -881,7 +909,9 @@ async function main() {
         language.title,
       )
       assert.equal(
-        await settings.executeJavaScript("document.querySelector('#proxy-title').textContent"),
+        await settings.executeJavaScript(
+          "document.querySelector('.sigma-settings section[aria-label] .settings-section-title').textContent",
+        ),
         language.locale === "zh" ? "网络代理" : "Network proxy",
       )
       assert.equal(
@@ -890,7 +920,7 @@ async function main() {
       )
       assert.deepEqual(
         await settings.executeJavaScript(
-          "[document.querySelector('#search-title'),document.querySelector('#save'),document.querySelector('#retry'),...document.querySelectorAll('[data-action=sigma-search] dt')].map(element => element.textContent)",
+          "[document.querySelector('#search-title'),document.querySelector('#save'),document.querySelector('#retry'),...document.querySelector('[data-action=sigma-search]').parentElement.querySelectorAll('[data-component=settings-row]:not([data-action]) [data-slot=settings-row-title]')].map(element => element.textContent)",
         ),
         language.labels,
       )
@@ -910,11 +940,21 @@ async function main() {
         await settings.executeJavaScript("document.querySelector('#search-credentials').textContent"),
         language.credentials,
       )
+      await openSelect(settings, "#provider [data-component=select-v2]")
       assert.deepEqual(
         await settings.executeJavaScript(
-          "[...document.querySelector('#provider').options].map(option => option.textContent)",
+          "[...document.querySelectorAll('[role=option]')].map(option => option.textContent.trim())",
         ),
         ["Kimi", "Exa"],
+      )
+      settings.sendInputEvent({ type: "keyDown", keyCode: "Escape" })
+      settings.sendInputEvent({ type: "keyUp", keyCode: "Escape" })
+      await until(
+        () =>
+          settings.executeJavaScript(
+            "!document.querySelector('#provider [data-component=select-v2]').hasAttribute('data-expanded')",
+          ),
+        "provider menu dismissed",
       )
       const saving = Promise.withResolvers<void>()
       pending = saving.promise
@@ -975,18 +1015,57 @@ async function main() {
         () => settings.executeJavaScript("!(document.querySelector('#save')?.disabled ?? true)"),
         "settings retry recovery",
       )
-      for (const width of [1000, 420]) {
+
+      for (const [width, theme] of [
+        [1000, "light"],
+        [420, "light"],
+        [1000, "dark"],
+        [420, "dark"],
+      ] as const) {
+        // Drive the real theme provider through its persisted-preference boundary in this isolated profile.
+        await settings.executeJavaScript(`
+          localStorage.setItem('opencode-color-scheme', ${JSON.stringify(theme)});
+          window.dispatchEvent(new StorageEvent('storage', {key: 'opencode-color-scheme', newValue: ${JSON.stringify(theme)}}));
+        `)
         first.win.setSize(width, 700)
         await until(
-          async () => (await settings.executeJavaScript("innerWidth")) === first.win.getContentBounds().width - 80,
-          "localized settings viewport",
+          async () =>
+            (await settings.executeJavaScript("innerWidth")) === first.win.getContentBounds().width - 80 &&
+            (await settings.executeJavaScript("getComputedStyle(document.documentElement).colorScheme")) === theme,
+          "localized settings viewport and theme",
         )
         assert.equal(await settings.executeJavaScript("document.documentElement.scrollWidth <= innerWidth"), true)
-        const screenshot = await capture(settings)
-        assert.equal(screenshot.isEmpty(), false)
-        if (screenshots)
-          await writeFile(join(screenshots, `sigma-settings-${language.locale}-${width - 80}.png`), screenshot.toPNG())
+        assert.equal(
+          await settings.executeJavaScript(
+            `["provider", "proxy-mode", "proxy-url", "proxy-bypass", "nexus-token", "nexus-home", "file", "source", "nexus-effective-home"].every(id => {
+              const row = document.getElementById(id)?.closest('[data-component=settings-row]');
+              return row && row.scrollWidth <= row.clientWidth;
+            })`,
+          ),
+          true,
+          "settings rows contain long paths and controls",
+        )
+
+        for (const section of ["sigma-search", "sigma-proxy", "sigma-nexus"]) {
+          await settings.executeJavaScript(
+            `new Promise(resolve => {
+              document.querySelector('[data-action=${section}]').closest('section').scrollIntoView({block: 'center', behavior: 'instant'});
+              requestAnimationFrame(() => requestAnimationFrame(resolve));
+            })`,
+          )
+
+          const screenshot = await capture(settings)
+
+          assert.equal(screenshot.isEmpty(), false)
+
+          if (screenshots)
+            await writeFile(
+              join(screenshots, `${section}-${language.locale}-${theme}-${width - 80}.png`),
+              screenshot.toPNG(),
+            )
+        }
       }
+
       await settings.executeJavaScript("document.querySelector('button[data-value=general]').click()")
       await until(
         () =>
@@ -1556,6 +1635,17 @@ async function verifyPluginEmbed(win: BrowserWindow) {
     view.webContents.close()
   }
   assert.equal(parent.children.length, children, "plugin disposal removes its pane and corner masks")
+}
+
+async function openSelect(contents: WebContents, selector: string) {
+  contents.focus()
+  await contents.executeJavaScript(`document.querySelector(${JSON.stringify(selector)}).focus()`)
+  contents.sendInputEvent({ type: "keyDown", keyCode: "Space" })
+  contents.sendInputEvent({ type: "keyUp", keyCode: "Space" })
+  await until(
+    () => contents.executeJavaScript("Boolean(document.querySelector('[role=option]'))"),
+    "settings select opened",
+  )
 }
 
 async function capture(contents: WebContents) {

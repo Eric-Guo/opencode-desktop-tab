@@ -1,58 +1,61 @@
 .sigma-settings {
-  color: var(--v2-text-text-base);
-  font-size: 13px;
-  line-height: var(--line-height-base);
+  display: contents;
 
-  p,
-  dt {
-    color: var(--v2-text-text-muted);
-  }
-
-  select,
-  input {
+  [data-slot="settings-row-control"] {
     min-width: 0;
     max-width: 100%;
-    min-height: 32px;
-    padding: 6px 10px;
-    border: 1px solid var(--v2-border-border-base);
-    border-radius: 6px;
-    background: var(--v2-background-bg-base);
-    color: var(--v2-text-text-base);
-    font: inherit;
-
-    &:focus-visible {
-      outline: 2px solid var(--v2-border-border-focus);
-      outline-offset: 2px;
-    }
-
-    &:disabled {
-      opacity: 0.5;
-    }
   }
 
-  dl {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 8px 16px;
+  [data-slot="settings-row-control"]:has(> .sigma-settings-value) {
+    flex: 1;
   }
+}
 
-  dd {
-    overflow-wrap: anywhere;
-  }
+.sigma-settings-field {
+  width: 260px;
+  max-width: 100%;
+}
+
+.sigma-settings-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: end;
+  font-size: 13px;
+  line-height: var(--line-height-compact);
+  color: var(--v2-text-text-muted);
+}
+
+code.sigma-settings-value {
+  font-family: var(--font-family-mono);
+  font-weight: 440;
+  letter-spacing: -0.04px;
+}
+
+.sigma-settings-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  line-height: var(--line-height-base);
+  color: var(--v2-text-text-muted);
+
   [role="status"] {
-    min-height: 20px;
+    min-height: var(--line-height-base);
+    overflow-wrap: anywhere;
+    color: var(--v2-text-text-base);
   }
 }
 
 .sigma-settings-controls {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
   align-items: center;
 }
 
-.sigma-settings-field {
-  display: grid;
-  gap: 6px;
-  margin-bottom: 16px;
+@container settings-panel (max-width: 520px) {
+  .sigma-settings [data-slot="settings-row-control"]:has(> .sigma-settings-value) {
+    flex-basis: 100%;
+  }
 }
