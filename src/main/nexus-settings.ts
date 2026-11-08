@@ -18,8 +18,7 @@ export function createNexusSettings(storage: Storage) {
     home: store.value.home,
     effectiveHome: store.value.home || process.env.RHO_HOME || join(homedir(), ".rho"),
     savedToken: store.value.encryptedToken !== null,
-    tokenSource:
-      store.value.encryptedToken !== null ? "saved" : process.env.NEXUS_MEMBER_TOKEN ? "environment" : "missing",
+    tokenSource: tokenSource(store.value.encryptedToken),
   })
 
   return {
@@ -65,10 +64,7 @@ export function createNexusSettings(storage: Storage) {
 }
 
 export function nexusConfiguration(storage: DesktopExtensionStore) {
-  // Main plugin storage documents this shared namespace. Read it directly so a restored
-  // Nexus tab can connect before the settings plugin has activated.
-  const raw = storage.get("plugin.sigmaagents", key)
-  const record = raw === null ? initial() : Schema.decodeUnknownSync(Schema.fromJsonString(Record))(raw)
+  const record = readRecord(storage)
 
   return {
     home: record.home || process.env.RHO_HOME,
@@ -77,4 +73,22 @@ export function nexusConfiguration(storage: DesktopExtensionStore) {
         ? process.env.NEXUS_MEMBER_TOKEN
         : safeStorage.decryptString(Buffer.from(record.encryptedToken, "base64")),
   }
+}
+
+export function nexusTokenSource(storage: DesktopExtensionStore) {
+  return tokenSource(readRecord(storage).encryptedToken)
+}
+
+function tokenSource(encryptedToken: string | null): NexusStatus["tokenSource"] {
+  if (encryptedToken !== null) return "saved"
+
+  return process.env.NEXUS_MEMBER_TOKEN?.trim() ? "environment" : "missing"
+}
+
+function readRecord(storage: DesktopExtensionStore) {
+  // Main plugin storage documents this shared namespace. Read it directly so sidebar
+  // visibility and restored Nexus tabs work before the settings plugin has activated.
+  const raw = storage.get("plugin.sigmaagents", key)
+
+  return raw === null ? initial() : Schema.decodeUnknownSync(Schema.fromJsonString(Record))(raw)
 }

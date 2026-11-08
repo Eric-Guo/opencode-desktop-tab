@@ -47,6 +47,10 @@ delete process.env.THAPE_SSO_BEARER_API_KEY
 delete process.env.NEXUS_MEMBER_TOKEN
 delete process.env.RHO_HOME
 registerRendererScheme()
+
+// Startup cases close every window; only fixture cleanup should end the process.
+app.on("window-all-closed", () => {})
+
 async function main() {
   console.info("Electron fixture process", { pid: process.pid, executable: process.execPath, profile: directory })
   if (screenshots) await mkdir(screenshots, { recursive: true })
@@ -311,8 +315,6 @@ async function main() {
   )
   assert.throws(() => createHost({ ...pluginOptions, entries: [{ id: "ssh" }] }), /Duplicate bundled plugin ID/)
   const pluginHost = createHost(pluginOptions)
-  // Fixture windows are outside the application registry; start this entry before their initial snapshot.
-  await pluginHost.reload("sigmaagents")
   const rendererBridge = await rendererFixture(origin, storage, {
     host: async () => pluginHost,
     loaded: () => pluginHost,
@@ -330,7 +332,8 @@ async function main() {
   Object.entries(extension.ipc!(settingsHost)).forEach(([channel, handler]) => ipcMain.handle(channel, handler))
   ipcMain.handle("desktop-window-snapshot", () => ({ storage: {}, plugins: rendererBridge.plugins }))
   const commands: string[] = []
-  function create(id: string) {
+
+  function create(id: string, primaryHtml = "index.html") {
     const win = new BrowserWindow({
       show: false,
       width: 1000,
@@ -373,7 +376,10 @@ async function main() {
         track(view.webContents)
         trackWebContents(win, view.webContents, true)
         rendererBridge.bind(view.webContents)
-        void loadWebContents(view.webContents, options.html, { ...options, devURL: options.devURL ?? false })
+        void loadWebContents(view.webContents, options.id === "opencode" ? primaryHtml : options.html, {
+          ...options,
+          devURL: options.devURL ?? false,
+        })
         return view
       },
       createPanel(options) {
@@ -417,12 +423,92 @@ async function main() {
       log: (message, error) => console.error(message, error),
     })
     setWindowExtension(win, shell)
-    return { win, shell, bar: contents[0]!, renderers, colors, contents, preloadErrors, saves }
+
+    return {
+      win,
+      shell,
+      bar: contents[0]!,
+      renderers,
+      colors,
+      contents,
+      preloadErrors,
+      saves,
+      dispose() {
+        const closed = Promise.all(
+          contents.map((contents) =>
+            contents.isDestroyed()
+              ? Promise.resolve()
+              : new Promise<void>((resolve) => contents.once("destroyed", resolve)),
+          ),
+        )
+
+        shell.dispose()
+        win.destroy()
+
+        return closed
+      },
+    }
   }
   async function loaded(contents: WebContents) {
     await until(async () => contents.getURL() && !contents.isLoadingMainFrame(), "renderer load")
   }
   try {
+    const config = await readFile(join(directory, "sigmaagents.jsonc"), "utf8")
+
+    // Plain primary pages keep the settings plugin inactive while sidebar startup reads persisted metadata.
+    for (const skipDisplay of [undefined, false, true]) {
+      await writeFile(
+        join(directory, "sigmaagents.jsonc"),
+        JSON.stringify({
+          desktopTabs: [
+            { id: "opencode", title: "OpenCode", label: "O" },
+            { id: "nexus-ui", title: "Nexus UI", label: "Nexus", html: "sigma-agents/nexus-ui.html", skipDisplay },
+          ],
+        }),
+      )
+      await extension.initialize!()
+
+      for (const source of [
+        { token: undefined, saved: false, visible: false },
+        { token: "", saved: false, visible: false },
+        { token: " \t ", saved: false, visible: false },
+        { token: "environment-fixture", saved: false, visible: true },
+        { token: undefined, saved: true, visible: true },
+      ]) {
+        if (source.token === undefined) delete process.env.NEXUS_MEMBER_TOKEN
+
+        if (source.token !== undefined) process.env.NEXUS_MEMBER_TOKEN = source.token
+
+        if (source.saved) storage.set("plugin.sigmaagents", "nexus", nexusBackend.stored)
+
+        if (!source.saved) storage.delete("plugin.sigmaagents", "nexus")
+
+        const startup = create("nexus-startup", "local-two/index.html")
+
+        try {
+          await loaded(startup.bar)
+          await until(
+            () => startup.bar.executeJavaScript("Boolean(document.querySelector('#tabs button[title=OpenCode]'))"),
+            "initial sidebar state",
+          )
+          assert.equal(
+            await startup.bar.executeJavaScript("Boolean(document.querySelector('#tabs button[title=\"Nexus UI\"]'))"),
+            skipDisplay !== true && source.visible,
+            `Nexus startup visibility: ${JSON.stringify({ skipDisplay, ...source })}`,
+          )
+        } finally {
+          await startup.dispose()
+        }
+      }
+    }
+
+    delete process.env.NEXUS_MEMBER_TOKEN
+    storage.delete("plugin.sigmaagents", "nexus")
+    await writeFile(join(directory, "sigmaagents.jsonc"), config)
+    await extension.initialize!()
+    // Fixture windows are outside the application registry; start this entry before their initial snapshot.
+    await pluginHost.reload("sigmaagents")
+
     const first = create("first")
     console.info("Electron fixture: window created")
     await loaded(first.bar)
@@ -448,7 +534,7 @@ async function main() {
     await verifyPluginEmbed(first.win)
     assert.deepEqual(
       await first.bar.executeJavaScript("[...document.querySelectorAll('#tabs button')].map(button => button.title)"),
-      ["OpenCode", "Site", "Other", "7777", "PLM Meeting", "Nexus UI", "Local Two"],
+      ["OpenCode", "Site", "Other", "7777", "PLM Meeting", "Local Two"],
     )
     assert.deepEqual(
       await first.bar.executeJavaScript(
@@ -524,7 +610,14 @@ async function main() {
       "proxy settings loaded",
     )
     failure = true
-    await verifyNexusSettings(settings, storage, nexusBackend)
+    const nexusPeer = create("nexus-peer", "local-two/index.html")
+
+    try {
+      await loaded(nexusPeer.bar)
+      await verifyNexusSettings(settings, storage, nexusBackend, [first.bar, nexusPeer.bar])
+    } finally {
+      await nexusPeer.dispose()
+    }
     await openSelect(settings, "#proxy-mode [data-component=select-v2]")
     await settings.executeJavaScript(
       `[...document.querySelectorAll('[role=option]')].find(option => option.textContent.trim() === ${JSON.stringify(copy.proxyManual)}).click()`,
@@ -1174,6 +1267,12 @@ async function main() {
     assert.equal(await nexus.executeJavaScript("typeof window.electron"), "undefined")
     assert(!JSON.stringify(connection).includes("member-fixture"))
     await settings.executeJavaScript("window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'resetNexus'})")
+    await until(
+      () => first.bar.executeJavaScript("!document.querySelector('#tabs button[title=\"Nexus UI\"]')"),
+      "Nexus button hidden after reset",
+    )
+    assert.equal(first.shell.active(), nexus)
+    assert.equal(nexus.isDestroyed(), false)
     assert.equal(await nexus.executeJavaScript("fetch('/api/7777/connection').then(response => response.status)"), 503)
     await nexus.executeJavaScript("localStorage.setItem('draft', 'Nexus draft')")
     for (const id of ["7777", "plm-meeting"]) {

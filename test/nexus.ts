@@ -122,6 +122,7 @@ export async function nexusFixture(directory: string, db: Database) {
 
   return {
     home,
+    stored,
     calls,
     connect,
     close() {
@@ -136,6 +137,7 @@ export async function verifyNexusSettings(
   contents: WebContents,
   storage: StateStore,
   fixture: Awaited<ReturnType<typeof nexusFixture>>,
+  bars: WebContents[],
 ) {
   const rpc = (method: string, input?: NexusUpdate) =>
     contents.executeJavaScript(
@@ -147,15 +149,31 @@ export async function verifyNexusSettings(
     field.value = ${JSON.stringify(value)};
     field.dispatchEvent(new Event('input', {bubbles: true}));
   }`)
-  const until = async (condition: string) => {
+
+  const until = async (condition: string, target = contents) => {
     const deadline = Date.now() + 10000
-    while (!(await contents.executeJavaScript(condition))) {
+
+    while (!(await target.executeJavaScript(condition))) {
       assert(Date.now() < deadline, `Nexus settings did not settle: ${condition}`)
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
   }
+
+  const visible = (expected: boolean) =>
+    Promise.all(
+      bars.map((bar) =>
+        until(`Boolean(document.querySelector('#tabs button[title="Nexus UI"]')) === ${expected}`, bar),
+      ),
+    )
+
   await until("document.querySelector('#nexus-token')?.disabled === false")
   assert.equal((await rpc("getNexus")).tokenSource, "missing")
+  await visible(false)
+  assert.deepEqual(await rpc("setNexus", { home: "relative/path", token: "member-fixture" }), {
+    ok: false,
+    error: "home",
+  })
+  await visible(false)
   assert.equal(await contents.executeJavaScript("document.querySelector('#nexus-token').type"), "password")
   await fill("nexus-token", "member-fixture")
   await fill("nexus-home", fixture.home)
@@ -173,6 +191,7 @@ export async function verifyNexusSettings(
     tokenSource: "saved",
   })
   assert(!storage.get("plugin.sigmaagents", "nexus")!.includes("member-fixture"))
+  await visible(true)
   assert.equal((await fixture.connect()).status, 200)
 
   process.env.NEXUS_MEMBER_TOKEN = "environment-fixture"
@@ -200,6 +219,14 @@ export async function verifyNexusSettings(
   }
   assert.deepEqual(await rpc("setNexus", { home: "relative/path" }), { ok: false, error: "home" })
   assert.equal((await rpc("getNexus")).home, fixture.home)
+  await visible(true)
+
+  delete process.env.NEXUS_MEMBER_TOKEN
+  assert.equal((await rpc("setNexus", { home: fixture.home, token: null })).ok, true)
+  await visible(false)
+  assert.equal((await rpc("setNexus", { home: fixture.home, token: "replacement-fixture" })).ok, true)
+  await visible(true)
+  process.env.NEXUS_MEMBER_TOKEN = "environment-fixture"
 
   await contents.executeJavaScript(
     "document.querySelector('#nexus-clear-token').click(); document.querySelector('#nexus-save').click()",
@@ -208,6 +235,7 @@ export async function verifyNexusSettings(
     "document.querySelector('#nexus-token-source').textContent.includes('NEXUS_MEMBER_TOKEN') && !document.querySelector('#nexus-token').disabled",
   )
   assert.equal((await rpc("getNexus")).tokenSource, "environment")
+  await visible(true)
   assert.equal((await fixture.connect()).status, 200)
   assert.equal(fixture.calls.at(-1), "Bearer environment-fixture")
   await fill("nexus-home", join(fixture.home, "offline"))
@@ -222,9 +250,11 @@ export async function verifyNexusSettings(
     savedToken: false,
     tokenSource: "environment",
   })
+  await visible(true)
   delete process.env.NEXUS_MEMBER_TOKEN
   delete process.env.RHO_HOME
   await rpc("resetNexus")
+  await visible(false)
   console.info(
     "Nexus settings verified: encrypted persistence, startup discovery, runtime changes, environment fallback, offline save and reset",
   )

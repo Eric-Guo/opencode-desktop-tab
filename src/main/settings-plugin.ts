@@ -6,7 +6,7 @@ import { Settings } from "../shared/settings"
 import type { SearchProvider } from "../shared/settings"
 import { createNexusSettings } from "./nexus-settings"
 
-export function setup(ctx: MainContext, host: DesktopExtensionServices) {
+export function setup(ctx: MainContext, host: DesktopExtensionServices, changed: () => void) {
   const nexus = createNexusSettings(ctx.storage)
   const search = (signal: AbortSignal, provider?: SearchProvider) =>
     Effect.runPromise(
@@ -25,8 +25,20 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices) {
     getProxy: () => host.proxy?.get() ?? null,
     setProxy: (settings) => host.proxy?.set(settings) ?? null,
     getNexus: nexus.get,
-    setNexus: nexus.set,
-    resetNexus: nexus.reset,
+    setNexus(input) {
+      const result = nexus.set(input)
+
+      if (result.ok) changed()
+
+      return result
+    },
+    resetNexus() {
+      const result = nexus.reset()
+
+      if (result.ok) changed()
+
+      return result
+    },
     restart: () => host.proxy?.restart(),
   })
 }

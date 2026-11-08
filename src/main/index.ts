@@ -17,6 +17,7 @@ import { createTabController } from "./tabs"
 import { configureEnvironment } from "./environment"
 import { localRendererOptions } from "./local-renderer"
 import { createNexusRenderer } from "./nexus-renderer"
+import { nexusTokenSource } from "./nexus-settings"
 import { Option, Schema } from "effect"
 import definition from "../shared/plugin"
 import { Credentials, TabRequest } from "../shared/schema"
@@ -76,7 +77,7 @@ const extension: DesktopExtension = {
         async mainEntry() {
           const { setup } = await import("./settings-plugin")
 
-          return { default: (ctx) => setup(ctx, host) }
+          return { default: (ctx) => setup(ctx, host, () => refresh.forEach((send) => send())) }
         },
       },
     ]
@@ -180,7 +181,12 @@ function createWindow(host: DesktopWindowHost) {
     if (bar.webContents.isDestroyed()) return
     bar.webContents.send("desktop-tabs-state", {
       active: controller.id(),
-      tabs: tabs.map((tab) => ({ id: tab.id, title: tab.title, label: tab.label, skipDisplay: tab.skipDisplay })),
+      tabs: tabs.map((tab) => ({
+        id: tab.id,
+        title: tab.title,
+        label: tab.label,
+        skipDisplay: tab.skipDisplay || (tab.id === "nexus-ui" && nexusTokenSource(host.storage) === "missing"),
+      })),
       ssoConfigured: Boolean(process.env.THAPE_SSO_BEARER_API_KEY?.trim()),
       navigation: {
         canGoBack: navigation().canGoBack(),

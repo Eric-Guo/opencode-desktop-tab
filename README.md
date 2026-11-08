@@ -148,6 +148,11 @@ Paths are relative to this extension checkout; each `builds` value names that pr
 
 The `nexus-ui` tab loads `sigma-agents/nexus-ui.html` in the persistent `persist:desktop-tab-nexus-ui` partition. Its bridge connects through the local rho daemon using the member token and optional rho home directory in **SigmaAgents settings → Nexus**. Saved values override `NEXUS_MEMBER_TOKEN` and `RHO_HOME` from the desktop environment; rho supplies the backend URL, workspace, agent, and model.
 
+The Nexus sidebar button is automatically hidden when neither a saved member token nor a nonblank
+`NEXUS_MEMBER_TOKEN` is available, even with `skipDisplay: false` or no `skipDisplay` setting. Saving,
+clearing, or resetting the token updates every open window immediately; an explicit `skipDisplay: true`
+keeps the button hidden. This affects only the button and leaves an active Nexus tab open.
+
 The distribution's `7777` and `cybros-bi` tabs use the `7777` checkout on `main`, including its ECharts display.
 The `plm-meeting` tab retains its own branch's meeting UI. The tab configuration loads `sigma-agents/7777.html`
 and `sigma-agents/plm-meeting.html`. Both entries compile together with the desktop renderer, so their shared
