@@ -15,6 +15,17 @@ export const SearchSettings = Schema.Struct({
 })
 export type SearchSettings = typeof SearchSettings.Type
 
+export const ImageSettings = Schema.Struct({
+  models: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  selection: Selection,
+  saved: Selection,
+  source: Schema.NullOr(Schema.String),
+  file: Schema.String,
+})
+export type ImageSettings = typeof ImageSettings.Type
+
+export const ImageSelection = Schema.NullOr(Schema.String.check(Schema.isPattern(/^[^/#]+\/[^#]+(?:#[^#]+)?$/u)))
+
 export const ProxySettings = Schema.Union([
   Schema.Struct({ mode: Schema.Literals(["default", "direct"]) }),
   Schema.Struct({ mode: Schema.Literal("manual"), url: Schema.String, bypass: Schema.String }),
@@ -51,6 +62,8 @@ export const Settings = Ipc.define({
   methods: {
     get: { output: SearchSettings },
     set: { input: SearchProvider, output: SearchSettings },
+    getImage: { output: ImageSettings },
+    setImage: { input: ImageSelection, output: ImageSettings },
     getProxy: { output: Schema.NullOr(ProxyStatus) },
     setProxy: { input: ProxySettings, output: Schema.NullOr(ProxyResult) },
     getNexus: { output: NexusStatus },

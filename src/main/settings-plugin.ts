@@ -19,7 +19,19 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, changed:
       { signal },
     )
 
+  const image = (signal: AbortSignal, selection?: string | null) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const { imageSettings } = yield* Effect.promise(() => import("./settings"))
+        const connection = yield* Effect.promise(() => host.connection())
+        return yield* imageSettings(connection, app.getPath("home"), selection)
+      }),
+      { signal },
+    )
+
   ctx.provide(Settings, {
+    getImage: (_input, caller) => image(caller.signal),
+    setImage: (selection, caller) => image(caller.signal, selection),
     get: (_input, caller) => search(caller.signal),
     set: (provider, caller) => search(caller.signal, provider),
     getProxy: () => host.proxy?.get() ?? null,

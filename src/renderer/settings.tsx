@@ -1,3 +1,4 @@
+import ImageSettingsSection from "./image-settings"
 import { Show, createMemo, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createLatest, usePlugin } from "@opencode/plugin/gui"
@@ -265,6 +266,7 @@ function SettingsForm() {
             </code>
           </ui.SettingsRow>
         </ui.SettingsSection>
+        <ImageSettingsSection />
         <form
           onSubmit={(event) => {
             event.preventDefault()

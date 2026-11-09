@@ -19,6 +19,12 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     icon: "settings-gear" as const,
     entries: [
       {
+        id: "sigma-image",
+        title: ctx.t("imageTitle"),
+        description: ctx.t("imageDescription"),
+        keywords: "image generation VIPAI Google Gemini GPT",
+      },
+      {
         id: "sigma-search",
         title: ctx.t("searchTitle"),
         description: ctx.t("searchDescription"),

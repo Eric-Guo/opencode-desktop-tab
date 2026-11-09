@@ -1,5 +1,21 @@
 // English source copy retained from the fork. Business UI copy belongs to this package.
 const en = {
+  imageTitle: "Image generation model",
+  imageDescription: "Choose the default image model. Project and managed configuration can override this preference.",
+  imageDefault: "Use distribution default",
+  imageAutomatic: "Automatic selection",
+  imageDisabled: "Disabled by configuration",
+  imageEffective: "Configured default",
+  imageLoading: "Loading image settings…",
+  imageSaving: "Saving image settings…",
+  imageSaved: "Saved. New image jobs use this preference unless another configuration overrides it.",
+  imageFailed: "Could not load or save image settings. Check the service and your configuration, then retry.",
+  imageEmpty: "No image models are available yet. Connect an image provider in OpenCode settings.",
+  imageUnavailable:
+    "The configured model is unavailable. Image jobs may select another available model and report the change.",
+  imageCredentialNote:
+    "Manage image credentials in OpenCode settings. Saving this preference does not generate an image.",
+
   sigmaSettings: "SigmaAgents settings",
   searchTitle: "Search provider",
   searchDescription:
@@ -72,6 +88,20 @@ const en = {
 }
 
 const zh = {
+  imageTitle: "图像生成模型",
+  imageDescription: "选择默认图像模型。项目配置和托管配置可以覆盖此偏好设置。",
+  imageDefault: "使用发行版默认设置",
+  imageAutomatic: "自动选择",
+  imageDisabled: "已被配置禁用",
+  imageEffective: "配置的默认模型",
+  imageLoading: "正在加载图像设置…",
+  imageSaving: "正在保存图像设置…",
+  imageSaved: "已保存。新的图像任务将使用此偏好设置，除非其他配置将其覆盖。",
+  imageFailed: "无法加载或保存图像设置。请检查服务和配置，然后重试。",
+  imageEmpty: "暂无可用的图像模型。请在 OpenCode 设置中连接图像服务提供商。",
+  imageUnavailable: "配置的模型当前不可用。图像任务可能会选择其他可用模型并说明更改。",
+  imageCredentialNote: "请在 OpenCode 设置中管理图像凭据。保存此偏好设置不会生成图像。",
+
   sigmaSettings: "SigmaAgents 设置",
   searchTitle: "搜索服务提供商",
   searchDescription: "选择全局搜索服务提供商。项目配置和托管配置可以覆盖此偏好设置。",

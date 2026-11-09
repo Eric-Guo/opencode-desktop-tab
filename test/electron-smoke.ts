@@ -1,13 +1,18 @@
 import assert from "node:assert/strict"
 import { randomBytes } from "node:crypto"
 import { createServer } from "node:http"
+import type { ServerResponse } from "node:http"
+import type { ConfigEntry } from "@opencode/client/promise"
+import { Config } from "@opencode/schema/config"
+import { Model } from "@opencode/schema/model"
+import { Provider } from "@opencode/schema/provider"
 import { app, BrowserWindow, WebContentsView, ipcMain, Menu, dialog, nativeImage, webContents, session } from "electron"
 import type { BaseWindow, ContextMenuParams, MessageBoxOptions, SaveDialogOptions, WebContents } from "electron"
 import { join } from "node:path"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import type { DesktopWindowHost, DesktopProxyHost } from "@opencode/desktop/extension"
 import extension from "../src/main/index"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { copy } from "../src/shared/copy"
 import {
   getContentView,
@@ -68,11 +73,31 @@ async function main() {
   let aborted = 0
   let pending: Promise<void> | undefined
   const userFile = join(directory, ".config/opencode/opencode.jsonc")
-  const configEntries = [
+  let imageEmpty = false
+  let imageFailure = false
+  const imageChanges: (string | null)[] = []
+  const streams = new Set<ServerResponse>()
+  const imageModels = [
+    {
+      ...Model.Info.default(Provider.ID.make("vipai"), Model.ID.make("gpt-image-2")),
+      name: "GPT Image 2",
+      type: "image",
+    },
+    {
+      ...Model.Info.default(Provider.ID.make("google-image"), Model.ID.make("gemini-3-pro-image")),
+      name: "Gemini",
+      type: "image",
+      variants: [{ id: Model.VariantID.make("detailed") }],
+    },
+  ]
+  const configEntries: ConfigEntry[] = [
     {
       type: "document",
       path: join(directory, "thape-config/opencode.jsonc"),
-      info: { websearch: { provider: "searchkimi" } },
+      info: {
+        websearch: { provider: "searchkimi" },
+        experimental: { image_generate: { model: { providerID: "vipai", model: "gpt-image-2" } } },
+      },
     },
   ]
   const api = createMockServerHandler({
@@ -91,8 +116,22 @@ async function main() {
       return
     }
     if (request.url?.startsWith("/api/event")) {
+      streams.add(response)
+      response.on("close", () => streams.delete(response))
       response.setHeader("content-type", "text/event-stream")
       response.write('data: {"id":"evt_fixture_connected","type":"server.connected","data":{}}\n\n')
+      return
+    }
+    if (
+      request.url?.startsWith("/api/model?") &&
+      new URL(request.url, origin).searchParams.getAll("types").includes("image")
+    ) {
+      if (imageFailure) {
+        response.writeHead(503).end()
+        return
+      }
+      response.setHeader("content-type", "application/json")
+      response.end(JSON.stringify({ location: { directory }, data: imageEmpty ? [] : imageModels }))
       return
     }
     if (request.url?.startsWith("/api/websearch/provider")) {
@@ -137,6 +176,22 @@ async function main() {
       const chunks: Buffer[] = []
       for await (const chunk of request) chunks.push(Buffer.from(chunk))
       const body: unknown = JSON.parse(Buffer.concat(chunks).toString())
+      const patch = Schema.decodeUnknownSync(Config.Patch)(body)
+      if (patch.experimental?.image_generate !== undefined) {
+        assert.deepEqual(Object.keys(body as object), ["experimental"])
+        const value = patch.experimental.image_generate
+        configEntries.forEach((entry) => {
+          if (entry.type === "document" && entry.path === userFile) delete entry.info.experimental
+        })
+        if (value !== null)
+          configEntries.push({ type: "document", path: userFile, info: { experimental: { image_generate: value } } })
+        const model = typeof value === "object" && value !== null ? value.model : undefined
+        imageChanges.push(
+          model ? `${model.providerID}/${model.model}${model.variant ? `#${model.variant}` : ""}` : null,
+        )
+        response.writeHead(204).end()
+        return
+      }
       assert(body && typeof body === "object" && "websearch" in body)
       assert(
         body.websearch &&
@@ -720,6 +775,87 @@ async function main() {
       await finish(0)
       return
     }
+    await until(
+      () =>
+        settings.executeJavaScript("document.querySelector('#image-effective')?.textContent === 'vipai/gpt-image-2'"),
+      "image default loaded",
+    )
+    await openSelect(settings, "#image-model [data-component=select-v2]")
+    await settings.executeJavaScript(
+      "[...document.querySelectorAll('[role=option]')].find(item => item.textContent.includes('detailed')).click()",
+    )
+    // A catalog refresh must preserve the unsaved model choice.
+    streams.forEach((stream) =>
+      stream.write(
+        `data: ${JSON.stringify({ id: "evt_image_updated", type: "model.updated", location: { directory }, data: {} })}\n\n`,
+      ),
+    )
+    await until(
+      () => settings.executeJavaScript("!document.querySelector('#image-save').disabled"),
+      "unsaved image choice retained",
+    )
+    await settings.executeJavaScript("document.querySelector('#image-save').click()")
+    await until(
+      () =>
+        settings.executeJavaScript(
+          "document.querySelector('#image-effective')?.textContent === 'google-image/gemini-3-pro-image#detailed'",
+        ),
+      "image preference saved",
+    )
+    assert.deepEqual(imageChanges, ["google-image/gemini-3-pro-image#detailed"])
+    await settings.executeJavaScript("document.querySelector('.settings-back').click()")
+    await first.bar.executeJavaScript("document.querySelector('#settings').click()")
+    await until(
+      () => settings.executeJavaScript("document.querySelector('#image-model')?.textContent.includes('detailed')"),
+      "saved image variant restored",
+    )
+    imageEmpty = true
+    await settings.executeJavaScript("document.querySelector('#image-retry').click()")
+    await until(
+      () =>
+        settings.executeJavaScript(
+          `document.querySelector('#image-status')?.textContent === ${JSON.stringify(copy.imageUnavailable)}`,
+        ),
+      "unavailable image preference retained",
+    )
+    imageEmpty = false
+    imageFailure = true
+    await settings.executeJavaScript("document.querySelector('#image-retry').click()")
+    await until(
+      () =>
+        settings.executeJavaScript(
+          `document.querySelector('#image-status')?.textContent === ${JSON.stringify(copy.imageFailed)}`,
+        ),
+      "image failure is retryable",
+    )
+    imageFailure = false
+    await settings.executeJavaScript("document.querySelector('#image-retry').click()")
+    await until(
+      () => settings.executeJavaScript("!document.querySelector('#image-retry').disabled"),
+      "image model list recovered",
+    )
+    await openSelect(settings, "#image-model [data-component=select-v2]")
+    await settings.executeJavaScript(
+      ` [...document.querySelectorAll('[role=option]')].find(item => item.textContent.trim() === ${JSON.stringify(copy.imageDefault)}).click()`,
+    )
+    await settings.executeJavaScript("document.querySelector('#image-save').click()")
+    await until(
+      () =>
+        settings.executeJavaScript("document.querySelector('#image-effective')?.textContent === 'vipai/gpt-image-2'"),
+      "image default restored",
+    )
+    assert.deepEqual(imageChanges, ["google-image/gemini-3-pro-image#detailed", null])
+    for (const input of [42, {}, "gpt-image-2", "bad/model#"])
+      await assert.rejects(
+        () =>
+          settings.executeJavaScript(
+            `window.fixtureRpc('PluginCall',${JSON.stringify({ ipc: "sigmaagents.settings", method: "setImage", input })})`,
+          ),
+        /input/,
+      )
+    console.info(
+      "Electron fixture: image models, variants, save/reopen, defaults, unavailable choices and retry passed",
+    )
     await settings.executeJavaScript("window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'get'})")
 
     await openSelect(settings, "#provider [data-component=select-v2]")
@@ -1211,7 +1347,7 @@ async function main() {
     await loaded(local)
     assert(meeting.isDestroyed())
     assert.equal(await local.executeJavaScript("document.title"), "Local Two")
-    for (const method of ["get", "setProxy", "restart"])
+    for (const method of ["get", "getImage", "setImage", "setProxy", "restart"])
       await assert.rejects(
         () =>
           local.executeJavaScript(

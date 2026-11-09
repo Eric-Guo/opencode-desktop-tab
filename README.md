@@ -221,6 +221,13 @@ Tests cover configuration, view lifetimes, site policy, SSO behavior, and actual
 
 ## SigmaAgents settings
 
+The **Image generation model** section lists connected image models and variants. Saving writes
+`experimental.image_generate.model` to the standard user JSONC through the existing config API;
+**Use distribution default** removes that override. The page shows configuration precedence,
+unavailable choices, and retryable errors, preserves unsaved edits during refreshes, and follows
+model/configuration events. It does not generate images or expose credentials. Ship the matching
+OpenCode, desktop-tab and thape-config revisions together.
+
 The **Nexus** section configures the bundled Nexus tab without a source checkout or `.env.local`.
 Enter a Human member-plane token from Nexus personal token settings and, optionally, the rho home
 directory. Absolute paths and `~/` paths are accepted. An empty home uses the desktop environment's
