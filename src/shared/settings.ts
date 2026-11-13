@@ -37,6 +37,24 @@ const ProxyResult = Schema.Union([
   Schema.Struct({ ok: Schema.Literal(false), error: Schema.Literals(["invalid", "storage"]) }),
 ])
 
+export const NativeSetup = Schema.Struct({
+  origin: Schema.String,
+  model: Schema.String,
+  workspace: Schema.String,
+  directory: Schema.String,
+  token: Schema.String,
+})
+const NativeStatus = Schema.Struct({
+  state: Schema.String,
+  origin: Schema.String,
+  model: Schema.String,
+  workspace: Schema.String,
+  directory: Schema.String,
+  pairing: Schema.optional(Schema.Struct({ code: Schema.String, url: Schema.String })),
+  error: Schema.optional(Schema.String),
+})
+export type NativeStatus = typeof NativeStatus.Type
+
 export const NexusUpdate = Schema.Struct({
   home: Schema.String,
   token: Schema.optional(Schema.NullOr(Schema.String)),
@@ -66,6 +84,9 @@ export const Settings = Ipc.define({
     setImage: { input: ImageSelection, output: ImageSettings },
     getProxy: { output: Schema.NullOr(ProxyStatus) },
     setProxy: { input: ProxySettings, output: Schema.NullOr(ProxyResult) },
+    nativeStatus: { output: Schema.NullOr(NativeStatus) },
+    pairNative: { input: NativeSetup, output: NativeStatus },
+    disconnectNative: { output: NativeStatus },
     getNexus: { output: NexusStatus },
     setNexus: { input: NexusUpdate, output: NexusResult },
     resetNexus: { output: NexusResult },

@@ -108,12 +108,36 @@ async function main() {
     configEntries,
     pageMessages: () => ({ items: [] }),
   })
+  const unpaired = { state: "unpaired", origin: "", model: "", directory: "", workspace: "" }
+  let nexus = unpaired
   const server = createServer(async (request, response) => {
     response.setHeader("access-control-allow-origin", "*")
     response.setHeader("access-control-allow-headers", "*")
     if (request.method === "OPTIONS") {
       response.writeHead(204).end()
       return
+    }
+    if (request.url?.startsWith("/api/experimental/nexus/")) {
+      if (request.headers.authorization !== "Basic " + Buffer.from("opencode:fixture-password").toString("base64"))
+        return response.writeHead(401).end()
+      if (request.url.endsWith("/pair")) {
+        const chunks: Buffer[] = []
+        for await (const chunk of request) chunks.push(Buffer.from(chunk))
+        const setup = JSON.parse(Buffer.concat(chunks).toString())
+        nexus = {
+          ...setup,
+          state: "ready",
+          identity: {
+            agent: "agent",
+            name: "rho",
+            runner: "runner",
+            workspace: "workspace",
+            workspaceName: "Workspace",
+          },
+        }
+      }
+      if (request.url.endsWith("/disconnect")) nexus = unpaired
+      return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(nexus))
     }
     if (request.url?.startsWith("/api/event")) {
       streams.add(response)
@@ -669,7 +693,7 @@ async function main() {
 
     try {
       await loaded(nexusPeer.bar)
-      await verifyNexusSettings(settings, storage, nexusBackend, [first.bar, nexusPeer.bar])
+      await verifyNexusSettings(settings, storage, nexusBackend, [first.bar, nexusPeer.bar], origin)
     } finally {
       await nexusPeer.dispose()
     }

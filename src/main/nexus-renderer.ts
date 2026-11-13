@@ -2,12 +2,18 @@ import { net, session, WebContentsView } from "electron"
 import type { DesktopWindowHost } from "@opencode/desktop/extension"
 import type { createDesktopBridge } from "@opencode/nexus-ui/desktop"
 import type { RendererDesktopTab } from "./desktop-tabs"
+import { nativeConfiguration } from "./nexus-native"
+import type { ServiceConnection } from "@opencode/nexus-ui/desktop"
 import { nexusConfiguration } from "./nexus-settings"
 
 const partition = "persist:desktop-tab-nexus-ui"
 const origin = "oc://renderer"
 
-export function createNexusRenderer(host: DesktopWindowHost, tab: RendererDesktopTab) {
+export function createNexusRenderer(
+  host: DesktopWindowHost,
+  tab: RendererDesktopTab,
+  connection: () => Promise<ServiceConnection>,
+) {
   const target = session.fromPartition(partition)
   if (!target.protocol.isProtocolHandled("oc")) {
     let bridge: ReturnType<typeof createDesktopBridge> | undefined
@@ -27,10 +33,14 @@ export function createNexusRenderer(host: DesktopWindowHost, tab: RendererDeskto
         bridge ??= (async () => {
           const { createDesktopBridge } = await import("@opencode/nexus-ui/desktop")
 
-          return createDesktopBridge(() => nexusConfiguration(host.storage))
+          return createDesktopBridge(
+            () => nativeConfiguration(host.storage, connection) ?? nexusConfiguration(host.storage),
+          )
         })()
 
-        return await (await bridge)(request)
+        return await (
+          await bridge
+        )(request)
       } catch {
         return Response.json({ error: "Could not reach the local Nexus bridge." }, { status: 503 })
       }

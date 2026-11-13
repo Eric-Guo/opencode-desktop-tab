@@ -17,6 +17,7 @@ import { createTabController } from "./tabs"
 import { configureEnvironment } from "./environment"
 import { localRendererOptions } from "./local-renderer"
 import { createNexusRenderer } from "./nexus-renderer"
+import type { DesktopExtensionServices } from "@opencode/desktop/extension"
 import { nexusTokenSource } from "./nexus-settings"
 import { Option, Schema } from "effect"
 import definition from "../shared/plugin"
@@ -33,6 +34,7 @@ const clients = new Map<
     request?: (request: TabRequest) => void
   }
 >()
+let services: DesktopExtensionServices | undefined
 const refresh = new Set<() => void>()
 let tabs: ReturnType<typeof loadDesktopTabs> = []
 let configDirectory: string | undefined
@@ -83,6 +85,7 @@ const extension: DesktopExtension = {
     ]
   },
   ipc(host) {
+    services = host
     return {
       "desktop-tabs-request": (event, action, value) => {
         const client = requireClient(event, "bar")
@@ -145,7 +148,11 @@ function createWindow(host: DesktopWindowHost) {
         case "primary":
           return primary
         case "local": {
-          if (tab.id === "nexus-ui") return createNexusRenderer(host, tab)
+          if (tab.id === "nexus-ui")
+            return createNexusRenderer(host, tab, async () => {
+              if (!services) throw new Error("The OpenCode service is unavailable.")
+              return services.connection()
+            })
 
           const view = host.createRenderer(localRendererOptions(tab, process.env))
           register(view.webContents, { role: "renderer", initialization: initialization(tab) })
@@ -185,7 +192,11 @@ function createWindow(host: DesktopWindowHost) {
         id: tab.id,
         title: tab.title,
         label: tab.label,
-        skipDisplay: tab.skipDisplay || (tab.id === "nexus-ui" && nexusTokenSource(host.storage) === "missing"),
+        skipDisplay:
+          tab.skipDisplay ||
+          (tab.id === "nexus-ui" &&
+            !host.storage.get("plugin.sigmaagents", "nexus-native") &&
+            nexusTokenSource(host.storage) === "missing"),
       })),
       ssoConfigured: Boolean(process.env.THAPE_SSO_BEARER_API_KEY?.trim()),
       navigation: {

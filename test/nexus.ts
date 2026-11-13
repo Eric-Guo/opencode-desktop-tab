@@ -6,7 +6,8 @@ import { join } from "node:path"
 import type { WebContents } from "electron"
 import { createDesktopBridge } from "@opencode/nexus-ui/desktop"
 import { createNexusSettings, nexusConfiguration } from "../src/main/nexus-settings"
-import type { NexusUpdate } from "../src/shared/settings"
+import { NativeSetup, type NexusUpdate } from "../src/shared/settings"
+import { nativeConfiguration } from "../src/main/nexus-native"
 import { copy } from "../src/shared/copy"
 import { createStorage } from "../../desktop/src/main/plugin/storage"
 import { createStateStore } from "../../desktop/src/main/storage/state"
@@ -121,6 +122,7 @@ export async function nexusFixture(directory: string, db: Database) {
   assert.equal((await connect()).status, 503)
 
   return {
+    origin: "http://127.0.0.1:" + address.port,
     home,
     stored,
     calls,
@@ -138,8 +140,9 @@ export async function verifyNexusSettings(
   storage: StateStore,
   fixture: Awaited<ReturnType<typeof nexusFixture>>,
   bars: WebContents[],
+  serviceURL: string,
 ) {
-  const rpc = (method: string, input?: NexusUpdate) =>
+  const rpc = (method: string, input?: NexusUpdate | typeof NativeSetup.Type) =>
     contents.executeJavaScript(
       `window.fixtureRpc('PluginCall', ${JSON.stringify({ ipc: "sigmaagents.settings", method, ...(input ? { input } : {}) })})`,
     )
@@ -255,6 +258,30 @@ export async function verifyNexusSettings(
   delete process.env.RHO_HOME
   await rpc("resetNexus")
   await visible(false)
+  await until("Boolean(document.getElementById('nexus-native-origin'))")
+  const ready = await rpc("pairNative", {
+    origin: fixture.origin,
+    token: "member-fixture",
+    model: "test/model",
+    workspace: "workspace",
+    directory: fixture.home,
+  })
+  assert.equal(ready.state, "ready")
+  await visible(true)
+  const raw = storage.get("plugin.sigmaagents", "nexus-native")!
+  assert(raw && !raw.includes("member-fixture"))
+  const native = await createDesktopBridge(
+    () => nativeConfiguration(storage, async () => ({ url: serviceURL, password: "fixture-password" }))!,
+  )
+  const response = await native(new Request("oc://renderer/api/7777/connection"))
+  assert.equal(response.status, 200, await response.clone().text())
+  assert.equal(JSON.parse((await response.json()).scope)[0], fixture.origin)
+  await rpc("disconnectNative")
+  await visible(false)
+  assert(!storage.get("plugin.sigmaagents", "nexus-native"))
+  console.info(
+    "Native Nexus verified: authenticated service pairing, encrypted Human credential, tab bridge and disconnect",
+  )
   console.info(
     "Nexus settings verified: encrypted persistence, startup discovery, runtime changes, environment fallback, offline save and reset",
   )

@@ -35,7 +35,7 @@ The implementation replaces the window-manager fork from `0ac1b09201^..089e35941
 
 ## Develop and build
 
-Place this checkout at `packages/desktop-tab` with renderer checkouts at `packages/7777`, `packages/plm-meeting`, and `packages/nexus-ui`. Link the Nexus SDK as described in [the Nexus UI setup](../nexus-ui/README.md) before running `bun install` from the OpenCode workspace. The host package provides Electron and the public extension types.
+Place this checkout at `packages/desktop-tab` with renderer checkouts at `packages/7777`, `packages/plm-meeting`, and `packages/nexus-ui`. Run `bun install` from the OpenCode workspace. Both the native runtime and the tab use the packaged SDK in `packages/nexus-runtime/vendor`. The host package provides Electron and the public extension types.
 
 From this directory:
 
@@ -146,7 +146,7 @@ For an unrelated renderer that cannot join the shared SigmaAgents build, add its
 
 Paths are relative to this extension checkout; each `builds` value names that project's package script. Point the tab's `html` at `my-renderer/index.html`. A second agent that reuses an existing bundle needs only its tab configuration, with no additional build entry. Web tabs need no renderer build or packaged asset entry.
 
-The `nexus-ui` tab loads `sigma-agents/nexus-ui.html` in the persistent `persist:desktop-tab-nexus-ui` partition. Its bridge connects through the local rho daemon using the member token and optional rho home directory in **SigmaAgents settings → Nexus**. Saved values override `NEXUS_MEMBER_TOKEN` and `RHO_HOME` from the desktop environment; rho supplies the backend URL, workspace, agent, and model.
+The `nexus-ui` tab loads `sigma-agents/nexus-ui.html` in the persistent `persist:desktop-tab-nexus-ui` partition. With the `nexus_runtime` flag enabled, open **SigmaAgents settings → OpenCode Nexus runtime** to pair the managed OpenCode service and save an origin-bound Human member token. The tab uses OpenCode’s authenticated service connection to discover the paired agent, runner, workspace and model. Existing Rho installations can use the legacy settings. [Nexus setup and verification](../nexus-ui/README.md).
 
 The Nexus sidebar button is automatically hidden when neither a saved member token nor a nonblank
 `NEXUS_MEMBER_TOKEN` is available, even with `skipDisplay: false` or no `skipDisplay` setting. Saving,

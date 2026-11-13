@@ -1,3 +1,4 @@
+import NativeNexusSettings from "./nexus-native"
 import ImageSettingsSection from "./image-settings"
 import { Show, createMemo, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -375,7 +376,7 @@ function SettingsForm() {
             </ui.SettingsRow>
           </ui.SettingsSection>
         </form>
-        <NexusSettingsForm />
+        <NativeNexusSettings><NexusSettingsForm /></NativeNexusSettings>
       </ui.SettingsLayout>
     </div>
   )
