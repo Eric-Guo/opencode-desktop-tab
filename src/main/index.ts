@@ -18,7 +18,6 @@ import { configureEnvironment } from "./environment"
 import { localRendererOptions } from "./local-renderer"
 import { createNexusRenderer } from "./nexus-renderer"
 import type { DesktopExtensionServices } from "@opencode/desktop/extension"
-import { nexusTokenSource } from "./nexus-settings"
 import { Option, Schema } from "effect"
 import definition from "../shared/plugin"
 import { Credentials, TabRequest } from "../shared/schema"
@@ -195,8 +194,7 @@ function createWindow(host: DesktopWindowHost) {
         skipDisplay:
           tab.skipDisplay ||
           (tab.id === "nexus-ui" &&
-            !host.storage.get("plugin.sigmaagents", "nexus-native") &&
-            nexusTokenSource(host.storage) === "missing"),
+            !host.storage.get("plugin.sigmaagents", "nexus-native")),
       })),
       ssoConfigured: Boolean(process.env.THAPE_SSO_BEARER_API_KEY?.trim()),
       navigation: {

@@ -146,12 +146,9 @@ For an unrelated renderer that cannot join the shared SigmaAgents build, add its
 
 Paths are relative to this extension checkout; each `builds` value names that project's package script. Point the tab's `html` at `my-renderer/index.html`. A second agent that reuses an existing bundle needs only its tab configuration, with no additional build entry. Web tabs need no renderer build or packaged asset entry.
 
-The `nexus-ui` tab loads `sigma-agents/nexus-ui.html` in the persistent `persist:desktop-tab-nexus-ui` partition. With the `nexus_runtime` flag enabled, open **SigmaAgents settings → OpenCode Nexus runtime** to pair the managed OpenCode service and save an origin-bound Human member token. The tab uses OpenCode’s authenticated service connection to discover the paired agent, runner, workspace and model. Existing Rho installations can use the legacy settings. [Nexus setup and verification](../nexus-ui/README.md).
+The `nexus-ui` tab loads `sigma-agents/nexus-ui.html` in the persistent `persist:desktop-tab-nexus-ui` partition. With the `nexus_runtime` flag enabled, open **SigmaAgents settings → OpenCode Nexus runtime** to pair the managed OpenCode service and save an origin-bound Human member token. The tab uses OpenCode’s authenticated service connection to discover the paired agent, runner, workspace and model. [Nexus setup and verification](../nexus-ui/README.md).
 
-The Nexus sidebar button is automatically hidden when neither a saved member token nor a nonblank
-`NEXUS_MEMBER_TOKEN` is available, even with `skipDisplay: false` or no `skipDisplay` setting. Saving,
-clearing, or resetting the token updates every open window immediately; an explicit `skipDisplay: true`
-keeps the button hidden. This affects only the button and leaves an active Nexus tab open.
+Pairing and disconnecting update the Nexus sidebar button in every window. An explicit `skipDisplay: true` keeps the button hidden.
 
 The distribution's `7777` and `cybros-bi` tabs use the `7777` checkout on `main`, including its ECharts display.
 The `plm-meeting` tab retains its own branch's meeting UI. The tab configuration loads `sigma-agents/7777.html`
@@ -228,23 +225,7 @@ unavailable choices, and retryable errors, preserves unsaved edits during refres
 model/configuration events. It does not generate images or expose credentials. Ship the matching
 OpenCode, desktop-tab and thape-config revisions together.
 
-The **Nexus** section configures the bundled Nexus tab without a source checkout or `.env.local`.
-Enter a Human member-plane token from Nexus personal token settings and, optionally, the rho home
-directory. Absolute paths and `~/` paths are accepted. An empty home uses the desktop environment's
-`RHO_HOME`, then `~/.rho`. Saving works while rho or Nexus is offline. Reopen or reload the Nexus tab
-to reconnect; neither desktop nor rho needs restarting.
-
-The password field is always empty when settings load. Leaving it empty preserves the saved token;
-**Clear saved token** takes effect when you save and restores environment fallback. **Reset to defaults**
-removes both saved overrides immediately. The page shows whether the current token is saved, inherited
-from the environment, or missing, and preserves unsaved edits when focus returns.
-
-Settings use the existing main-plugin SQLite store (`plugin.sigmaagents`, key `nexus`). Tokens are encrypted
-with Electron `safeStorage`; saving a token fails when secure storage is unavailable, including Linux's
-`basic_text` backend. Settings responses contain status only. The Nexus renderer receives neither the
-member token nor rho's control bearer. The bridge reads this record through the existing host storage
-contract on every request, including before the settings plugin activates after launch.
-
+The **Nexus** section uses Electron safeStorage to encrypt the Human member token for the paired origin. The renderer receives connection status and the main-process bridge uses the token for Nexus requests. Disconnect revokes the service credential and removes the saved token.
 
 The sidebar settings control opens **SigmaAgents settings** inside OpenCode's original settings
 surface. The same page appears in the settings navigation and its search-provider and proxy sections

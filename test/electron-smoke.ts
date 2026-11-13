@@ -50,7 +50,6 @@ process.env.OPENCODE_CONFIG_DIR = directory
 delete process.env.XDG_CONFIG_HOME
 delete process.env.THAPE_SSO_BEARER_API_KEY
 delete process.env.NEXUS_MEMBER_TOKEN
-delete process.env.RHO_HOME
 registerRendererScheme()
 
 // Startup cases close every window; only fixture cleanup should end the process.
@@ -129,7 +128,7 @@ async function main() {
           state: "ready",
           identity: {
             agent: "agent",
-            name: "rho",
+            name: "OpenCode",
             runner: "runner",
             workspace: "workspace",
             workspaceName: "Workspace",
@@ -361,7 +360,7 @@ async function main() {
     }),
   )
   await app.whenReady()
-  const nexusBackend = await nexusFixture(directory, database.db)
+  const nexusBackend = await nexusFixture(directory)
   await verifyProxyNetwork()
   registerRendererProtocol(rendererRoot)
   console.info("Electron fixture: app ready")
@@ -547,21 +546,9 @@ async function main() {
       )
       await extension.initialize!()
 
-      for (const source of [
-        { token: undefined, saved: false, visible: false },
-        { token: "", saved: false, visible: false },
-        { token: " \t ", saved: false, visible: false },
-        { token: "environment-fixture", saved: false, visible: true },
-        { token: undefined, saved: true, visible: true },
-      ]) {
-        if (source.token === undefined) delete process.env.NEXUS_MEMBER_TOKEN
-
-        if (source.token !== undefined) process.env.NEXUS_MEMBER_TOKEN = source.token
-
-        if (source.saved) storage.set("plugin.sigmaagents", "nexus", nexusBackend.stored)
-
-        if (!source.saved) storage.delete("plugin.sigmaagents", "nexus")
-
+      for (const saved of [false, true]) {
+        if (saved) storage.set("plugin.sigmaagents", "nexus-native", JSON.stringify({ origin: nexusBackend.origin, token: "fixture" }))
+        if (!saved) storage.delete("plugin.sigmaagents", "nexus-native")
         const startup = create("nexus-startup", "local-two/index.html")
 
         try {
@@ -572,8 +559,8 @@ async function main() {
           )
           assert.equal(
             await startup.bar.executeJavaScript("Boolean(document.querySelector('#tabs button[title=\"Nexus UI\"]'))"),
-            skipDisplay !== true && source.visible,
-            `Nexus startup visibility: ${JSON.stringify({ skipDisplay, ...source })}`,
+            skipDisplay !== true && saved,
+            `Nexus startup visibility: ${JSON.stringify({ skipDisplay, saved })}`,
           )
         } finally {
           await startup.dispose()
@@ -582,7 +569,7 @@ async function main() {
     }
 
     delete process.env.NEXUS_MEMBER_TOKEN
-    storage.delete("plugin.sigmaagents", "nexus")
+    storage.delete("plugin.sigmaagents", "nexus-native")
     await writeFile(join(directory, "sigmaagents.jsonc"), config)
     await extension.initialize!()
     // Fixture windows are outside the application registry; start this entry before their initial snapshot.
@@ -1168,8 +1155,8 @@ async function main() {
         language.locale === "zh" ? "网络代理" : "Network proxy",
       )
       assert.equal(
-        await settings.executeJavaScript("document.querySelector('label[for=nexus-token]').textContent"),
-        language.locale === "zh" ? "成员令牌（NEXUS_MEMBER_TOKEN）" : "Member token (NEXUS_MEMBER_TOKEN)",
+        await settings.executeJavaScript("document.querySelector('label[for=nexus-native-token]').textContent"),
+        language.locale === "zh" ? "此 Nexus 地址的人类成员令牌" : "Human member token for this Nexus URL",
       )
       assert.deepEqual(
         await settings.executeJavaScript(
@@ -1290,7 +1277,7 @@ async function main() {
         assert.equal(await settings.executeJavaScript("document.documentElement.scrollWidth <= innerWidth"), true)
         assert.equal(
           await settings.executeJavaScript(
-            `["provider", "proxy-mode", "proxy-url", "proxy-bypass", "nexus-token", "nexus-home", "file", "source", "nexus-effective-home"].every(id => {
+            `["provider", "proxy-mode", "proxy-url", "proxy-bypass", "nexus-native-token", "nexus-native-origin", "file", "source", "nexus-native-directory"].every(id => {
               const row = document.getElementById(id)?.closest('[data-component=settings-row]');
               return row && row.scrollWidth <= row.clientWidth;
             })`,
@@ -1410,8 +1397,8 @@ async function main() {
     await settings.executeJavaScript(
       `window.fixtureRpc('PluginCall', ${JSON.stringify({
         ipc: "sigmaagents.settings",
-        method: "setNexus",
-        input: { home: nexusBackend.home, token: "member-fixture" },
+        method: "pairNative",
+        input: { origin: nexusBackend.origin, directory, model: "fixture/model", workspace: "workspace", token: "member-fixture" },
       })})`,
     )
     await first.bar.executeJavaScript("window.desktopTabs.select('nexus-ui')")
@@ -1426,7 +1413,7 @@ async function main() {
     assert.equal(connection.body.workspace, "Fixture workspace")
     assert.equal(await nexus.executeJavaScript("typeof window.electron"), "undefined")
     assert(!JSON.stringify(connection).includes("member-fixture"))
-    await settings.executeJavaScript("window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'resetNexus'})")
+    await settings.executeJavaScript("window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'disconnectNative'})")
     await until(
       () => first.bar.executeJavaScript("!document.querySelector('#tabs button[title=\"Nexus UI\"]')"),
       "Nexus button hidden after reset",

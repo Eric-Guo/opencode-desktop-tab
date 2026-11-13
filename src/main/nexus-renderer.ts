@@ -4,7 +4,6 @@ import type { createDesktopBridge } from "@opencode/nexus-ui/desktop"
 import type { RendererDesktopTab } from "./desktop-tabs"
 import { nativeConfiguration } from "./nexus-native"
 import type { ServiceConnection } from "@opencode/nexus-ui/desktop"
-import { nexusConfiguration } from "./nexus-settings"
 
 const partition = "persist:desktop-tab-nexus-ui"
 const origin = "oc://renderer"
@@ -34,7 +33,7 @@ export function createNexusRenderer(
           const { createDesktopBridge } = await import("@opencode/nexus-ui/desktop")
 
           return createDesktopBridge(
-            () => nativeConfiguration(host.storage, connection) ?? nexusConfiguration(host.storage),
+            () => nativeConfiguration(host.storage, connection),
           )
         })()
 

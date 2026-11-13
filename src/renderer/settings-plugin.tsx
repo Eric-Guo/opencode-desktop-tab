@@ -40,7 +40,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
         id: "sigma-nexus",
         title: ctx.t("nexusTitle"),
         description: ctx.t("nexusDescription"),
-        keywords: "Nexus rho NEXUS_MEMBER_TOKEN RHO_HOME token",
+        keywords: "Nexus OpenCode pair workspace runner token",
       },
     ],
     render: () => (

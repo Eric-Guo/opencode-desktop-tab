@@ -1,4 +1,4 @@
-import { type JSX, For, Show, createSignal, onCleanup, onMount } from "solid-js"
+import { For, Show, createSignal, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import { usePlugin } from "@opencode/plugin/gui"
 import { Button } from "@opencode/ui/button"
@@ -14,7 +14,7 @@ const fields = [
   ["token", "nativeMember"],
 ] as const
 
-export default function NativeNexusSettings(props: { children: JSX.Element }) {
+export default function NativeNexusSettings() {
   const ctx = usePlugin<typeof definition>()
   const api = ctx.main(Settings)
   const ui = ctx.ui
@@ -51,7 +51,13 @@ export default function NativeNexusSettings(props: { children: JSX.Element }) {
     void run("status")
   })
   return (
-    <Show when={status()} fallback={props.children}>
+    <Show when={status()} fallback={
+      <ui.SettingsSection title={ctx.t("nativeNexus")} footer={
+        <Button type="button" disabled={busy()} onClick={() => void run("status")}>{ctx.t("nativeRefresh")}</Button>
+      }>
+        <p data-action="sigma-nexus" role="status">{busy() ? ctx.t("nexusLoading") : error() || ctx.t("nativeUnavailable")}</p>
+      </ui.SettingsSection>
+    }>
       {(state) => (
         <>
           <ui.SettingsSection
@@ -95,7 +101,7 @@ export default function NativeNexusSettings(props: { children: JSX.Element }) {
           >
             <For each={fields}>
               {([key, label]) => (
-                <ui.SettingsRow title={<label for={"nexus-native-" + key}>{ctx.t(label)}</label>}>
+                <ui.SettingsRow id={key === "origin" ? "sigma-nexus" : undefined} title={<label for={"nexus-native-" + key}>{ctx.t(label)}</label>}>
                   <TextInput
                     id={"nexus-native-" + key}
                     type={key === "token" ? "password" : "text"}
@@ -110,10 +116,6 @@ export default function NativeNexusSettings(props: { children: JSX.Element }) {
               )}
             </For>
           </ui.SettingsSection>
-          <details>
-            <summary>{ctx.t("nativeLegacy")}</summary>
-            {props.children}
-          </details>
         </>
       )}
     </Show>

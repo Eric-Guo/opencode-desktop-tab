@@ -6,10 +6,8 @@ import { Settings } from "../shared/settings"
 import type { SearchProvider } from "../shared/settings"
 import { nexusService } from "@opencode/nexus-ui/desktop"
 import { pairNative } from "./nexus-native"
-import { createNexusSettings } from "./nexus-settings"
 
 export function setup(ctx: MainContext, host: DesktopExtensionServices, changed: () => void) {
-  const nexus = createNexusSettings(ctx.storage)
   const search = (signal: AbortSignal, provider?: SearchProvider) =>
     Effect.runPromise(
       Effect.gen(function* () {
@@ -52,21 +50,6 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, changed:
       ctx.storage.remove("nexus-native")
       changed()
       return status
-    },
-    getNexus: nexus.get,
-    setNexus(input) {
-      const result = nexus.set(input)
-
-      if (result.ok) changed()
-
-      return result
-    },
-    resetNexus() {
-      const result = nexus.reset()
-
-      if (result.ok) changed()
-
-      return result
     },
     restart: () => host.proxy?.restart(),
   })

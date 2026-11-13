@@ -13,7 +13,7 @@ export function nativeConfiguration(
   connection: DesktopExtensionServices["connection"],
 ) {
   const raw = storage.get("plugin.sigmaagents", "nexus-native")
-  if (!raw) return
+  if (!raw) return {}
   const record = decode(raw)
   return {
     native: { origin: record.origin, connection },

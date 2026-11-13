@@ -55,26 +55,6 @@ const NativeStatus = Schema.Struct({
 })
 export type NativeStatus = typeof NativeStatus.Type
 
-export const NexusUpdate = Schema.Struct({
-  home: Schema.String,
-  token: Schema.optional(Schema.NullOr(Schema.String)),
-})
-export type NexusUpdate = typeof NexusUpdate.Type
-
-const NexusStatus = Schema.Struct({
-  home: Schema.String,
-  effectiveHome: Schema.String,
-  savedToken: Schema.Boolean,
-  tokenSource: Schema.Literals(["saved", "environment", "missing"]),
-})
-export type NexusStatus = typeof NexusStatus.Type
-
-const NexusResult = Schema.Union([
-  Schema.Struct({ ok: Schema.Literal(true), value: NexusStatus }),
-  Schema.Struct({ ok: Schema.Literal(false), error: Schema.Literals(["home", "encryption", "storage"]) }),
-])
-export type NexusResult = typeof NexusResult.Type
-
 export const Settings = Ipc.define({
   id: "sigmaagents.settings",
   methods: {
@@ -87,9 +67,6 @@ export const Settings = Ipc.define({
     nativeStatus: { output: Schema.NullOr(NativeStatus) },
     pairNative: { input: NativeSetup, output: NativeStatus },
     disconnectNative: { output: NativeStatus },
-    getNexus: { output: NexusStatus },
-    setNexus: { input: NexusUpdate, output: NexusResult },
-    resetNexus: { output: NexusResult },
     restart: {},
   },
 })
