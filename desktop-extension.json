@@ -8,7 +8,5 @@
     "external-tab": "src/preload/external-tab.ts"
   },
   "rendererConfig": "renderer.vite.ts",
-  "assets": {
-    "desktop-tab/tabbar.html": "src/renderer/tabbar.html"
-  }
+  "assets": {}
 }

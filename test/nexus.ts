@@ -113,6 +113,7 @@ export async function verifyNexusSettings(
   const response = await native(new Request("oc://renderer/api/7777/connection"))
   assert.equal(response.status, 200, await response.clone().text())
   assert.equal(JSON.parse((await response.json()).scope)[0], fixture.origin)
+  await native.dispose()
   await rpc("disconnectNative")
   await visible(false)
   assert(!storage.get("plugin.sigmaagents", "nexus-native"))

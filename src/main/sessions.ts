@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 const permissions = new WeakMap<Session, Map<number, (permission: string, url?: string) => boolean>>()
-const restores = new Map<string, Promise<void>>()
+const restores = new Map<string, { owners: Set<WebContents>; ready: Promise<() => void> }>()
 const namespace = "opencode.desktop-tab-cookies"
 
 export function setSitePermissions(contents: WebContents, allow: (permission: string, url?: string) => boolean) {
@@ -26,15 +26,30 @@ export function setSitePermissions(contents: WebContents, allow: (permission: st
 }
 
 export function restoreSession(
+  contents: WebContents,
   partition: string,
   storage: DesktopExtensionStore,
   log: (message: string, error?: unknown) => void,
 ) {
-  const cached = restores.get(partition)
-  if (cached) return cached
-  const restored = restore(partition, storage, log)
-  restores.set(partition, restored)
-  return restored
+  const entry = restores.get(partition) ?? { owners: new Set<WebContents>(), ready: restore(partition, storage, log) }
+  restores.set(partition, entry)
+  entry.owners.add(contents)
+  contents.once("destroyed", () => {
+    entry.owners.delete(contents)
+    if (entry.owners.size) return
+    // Keep the entry until restoration settles: a new view can join work already in flight.
+    void entry.ready.then(
+      (dispose) => {
+        if (entry.owners.size) return
+        dispose()
+        if (restores.get(partition) === entry) restores.delete(partition)
+      },
+      () => {
+        if (restores.get(partition) === entry) restores.delete(partition)
+      },
+    )
+  })
+  return entry.ready
 }
 
 async function restore(
@@ -85,11 +100,15 @@ async function restore(
   cookies.clear()
   ;(await target.cookies.get({})).forEach((cookie) => cookies.set(key(cookie), cookie))
   save()
-  target.cookies.on("changed", (_event, cookie, _cause, removed) => {
+  const changed: Parameters<typeof target.cookies.on>[1] = (_event, cookie, _cause, removed) => {
     if (removed) cookies.delete(key(cookie))
     if (!removed) cookies.set(key(cookie), cookie)
     save()
-  })
+  }
+  target.cookies.on("changed", changed)
+  return () => {
+    target.cookies.off("changed", changed)
+  }
 }
 
 function key(cookie: Cookie) {

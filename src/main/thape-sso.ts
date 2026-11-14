@@ -26,6 +26,7 @@ export async function getCybrosCurrentUser(
   if (!bearerApiKey) throw new Error("Cybros SSO bearer key is not configured")
 
   const response = await request(CYBROS_CURRENT_USER_URL, {
+    signal: AbortSignal.timeout(30_000),
     headers: {
       Accept: "application/json",
       "Content-Type": "application/json",
@@ -49,6 +50,7 @@ export async function signInToThapeSso(
   if (!username || !credentials.password) throw new Error("Username and password are required")
 
   const response = await request(SSO_SIGN_IN_URL, {
+    signal: AbortSignal.timeout(60_000),
     method: "POST",
     headers: {
       Accept: "application/json",

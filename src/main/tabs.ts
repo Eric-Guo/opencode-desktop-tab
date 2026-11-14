@@ -1,6 +1,8 @@
 import type { DesktopTab } from "./desktop-tabs"
+import { initialState, selected, transition } from "./tab-machine"
+import type { Event } from "./tab-machine"
 
-/** The view lifecycle is independent of Electron and exercised with disposable view resources. */
+/** Native handles stay at the edge; the machine owns selection, retention and terminal disposal. */
 export function createTabController<View extends { setVisible(visible: boolean): void }>(
   tabs: DesktopTab[],
   host: {
@@ -12,32 +14,42 @@ export function createTabController<View extends { setVisible(visible: boolean):
   },
 ) {
   const views = new Map([["opencode", host.primary]])
-  let active = "opencode"
-  return {
-    id: () => active,
-    active: () => views.get(active)!,
-    views: () => [...views.values()],
-    select(id: string) {
-      const tab = tabs.find((tab) => tab.id === id)
-      if (!tab) return
-      const previous = tabs.find((tab) => tab.id === active)
-      if (!views.has(id)) {
+  const current = { state: initialState() }
+  const dispatch = (event: Event) => {
+    const next = transition(current.state, event, tabs)
+    // Acquire before committing selection, so a failed creation leaves the previous tab usable.
+    next.commands
+      .filter((command) => command.type === "create")
+      .forEach((command) => {
+        const tab = tabs.find((tab) => tab.id === command.id)
+        if (!tab) return
         const view = host.create(tab)
-        views.set(id, view)
+        views.set(command.id, view)
         host.attach(view)
+      })
+    current.state = next.state
+    next.commands.forEach((command) => {
+      if (command.type === "show") views.forEach((view, id) => view.setVisible(id === command.id))
+      if (command.type === "release") {
+        const view = views.get(command.id)
+        views.delete(command.id)
+        if (view) host.release(view)
       }
-      active = id
-      views.forEach((view, key) => view.setVisible(key === id))
-      if (previous && previous.id !== id && previous.id !== "opencode" && previous.releaseWhenLostFocus) {
-        const view = views.get(previous.id)!
-        views.delete(previous.id)
-        host.release(view)
+      if (command.type === "changed") {
+        const tab = tabs.find((tab) => tab.id === command.id)
+        if (tab) host.changed(tab)
       }
-      host.changed(tab)
+    })
+  }
+  return {
+    id: () => selected(current.state),
+    active: () => {
+      const view = views.get(selected(current.state) ?? "")
+      if (!view) throw new Error("Tab controller is disposed")
+      return view
     },
-    dispose() {
-      views.forEach(host.release)
-      views.clear()
-    },
+    views: () => [...views.values()],
+    select: (id: string) => dispatch({ type: "select", id }),
+    dispose: () => dispatch({ type: "dispose" }),
   }
 }

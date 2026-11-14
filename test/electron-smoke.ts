@@ -21,6 +21,7 @@ import {
   trackWebContents,
 } from "../../desktop/src/main/windows/content"
 import { createHost } from "../../desktop/src/main/plugin/host"
+import { presentationFor } from "../../desktop/src/main/windows/presentation"
 import { createPanel } from "../../desktop/src/main/windows/panel"
 import { createEmbeds } from "../../desktop/src/main/plugin/embeds"
 import { createLifecycle } from "../../desktop/src/main/plugin/lifecycle"
@@ -59,6 +60,13 @@ async function main() {
   console.info("Electron fixture process", { pid: process.pid, executable: process.execPath, profile: directory })
   if (screenshots) await mkdir(screenshots, { recursive: true })
   let finishing: Promise<void> | undefined
+  const exceptions: Error[] = []
+  // Fail on teardown exceptions instead of letting Electron display a native error dialog.
+  process.on("uncaughtException", (error) => {
+    exceptions.push(error)
+    console.error("Uncaught fixture exception", error)
+    void finish(1)
+  })
   const timeout = setTimeout(() => {
     console.error("Electron smoke timed out")
     void finish(1)
@@ -433,6 +441,8 @@ async function main() {
     const colors: (string | undefined)[] = []
     const saves: Promise<void>[] = []
     const shell = extension.createWindow!({
+      presentation: presentationFor(win),
+      connection: settingsHost.connection,
       window: win,
       id,
       preloadRoot: directory,
@@ -547,7 +557,12 @@ async function main() {
       await extension.initialize!()
 
       for (const saved of [false, true]) {
-        if (saved) storage.set("plugin.sigmaagents", "nexus-native", JSON.stringify({ origin: nexusBackend.origin, token: "fixture" }))
+        if (saved)
+          storage.set(
+            "plugin.sigmaagents",
+            "nexus-native",
+            JSON.stringify({ origin: nexusBackend.origin, token: "fixture" }),
+          )
         if (!saved) storage.delete("plugin.sigmaagents", "nexus-native")
         const startup = create("nexus-startup", "local-two/index.html")
 
@@ -609,6 +624,39 @@ async function main() {
       ["Σ", "7", "M"],
     )
     assert.equal(await first.bar.executeJavaScript("document.body.dataset.platform"), process.platform)
+    await until(
+      () =>
+        first.bar.executeJavaScript(
+          "getComputedStyle(document.documentElement).getPropertyValue('--font-family-sans').trim().length > 0",
+        ),
+      "rail presentation",
+    )
+    await first.bar.executeJavaScript(
+      "window.focusedTab = document.querySelector('#tabs button'); window.focusedTab.focus(); window.desktopTabs.action('subscribe')",
+    )
+    assert.equal(
+      await first.bar.executeJavaScript(
+        "document.querySelector('#tabs button') === window.focusedTab && document.activeElement === window.focusedTab",
+      ),
+      true,
+    )
+    const presentation = presentationFor(first.win).get()!
+    await first.shell.primary.executeJavaScript(
+      `window.fixtureRpc('WindowSetPanelPresentation', ${JSON.stringify({ mode: "dark", locale: "en", direction: "ltr", variables: { "--text-base": "rgb(11, 22, 33)", "--unexpected": "discard" }, stylesheets: ["oc://other/assets/untrusted.css"] })})`,
+    )
+    assert.equal(presentationFor(first.win).get()?.variables["--unexpected"], undefined)
+    assert.deepEqual(presentationFor(first.win).get()?.stylesheets, [])
+    await until(
+      () =>
+        first.bar.executeJavaScript(
+          "getComputedStyle(document.documentElement).getPropertyValue('--text-base').trim() === 'rgb(11, 22, 33)'",
+        ),
+      "rail follows primary presentation",
+    )
+    await first.shell.primary.executeJavaScript(
+      `window.fixtureRpc('WindowSetPanelPresentation', ${JSON.stringify(presentation)})`,
+    )
+
     if (process.platform === "darwin") {
       first.win.showInactive()
       assert.deepEqual(first.win.getWindowButtonPosition(), { x: 14, y: 14 })
@@ -649,6 +697,22 @@ async function main() {
       promptDraft: "site.draft",
     })
     assert.deepEqual(data.suggestedQuestions, ["Question"])
+    await until(
+      () => first.bar.executeJavaScript("document.querySelector('#reload').getAttribute('aria-busy') === 'false'"),
+      "main page load settled",
+    )
+    await site.executeJavaScript(`new Promise(resolve => {
+      const frame = document.createElement('iframe');
+      frame.onload = resolve;
+      frame.src = '/embedded-view';
+      document.body.append(frame);
+    })`)
+    await first.bar.executeJavaScript("window.desktopTabs.action('subscribe')")
+    assert.equal(
+      await first.bar.executeJavaScript("document.querySelector('#reload').getAttribute('aria-busy')"),
+      "false",
+      "iframe navigation must not mark the main page as loading",
+    )
     await site.loadURL(origin + "/page2")
     await first.bar.executeJavaScript(
       "document.querySelector('#settings').click(); window.desktopTabs.action('subscribe')",
@@ -980,6 +1044,48 @@ async function main() {
       pending = undefined
       waiting.resolve()
     }
+    await until(
+      () =>
+        settings.executeJavaScript(
+          "!document.querySelector('#proxy-mode [data-component=select-v2]').hasAttribute('data-disabled')",
+        ),
+      "proxy draft ready after reload",
+    )
+    await openSelect(settings, "#proxy-mode [data-component=select-v2]")
+    await settings.executeJavaScript(
+      `[...document.querySelectorAll('[role=option]')].find(option => option.textContent.trim() === ${JSON.stringify(copy.proxyManual)}).click()`,
+    )
+    await settings.executeJavaScript(`{
+      const proxy = document.querySelector('#proxy-url');
+      proxy.value = 'http://draft.example:7890';
+      proxy.dispatchEvent(new Event('input', {bubbles:true}));
+      const token = document.querySelector('#nexus-native-token');
+      token.value = 'unsaved-secret';
+      token.dispatchEvent(new Event('input', {bubbles:true}));
+    }`)
+    assert.equal(
+      await settings.executeJavaScript("document.querySelector('#proxy-retry').disabled"),
+      false,
+      "an unsaved draft must remain retryable",
+    )
+    settingsHost.proxy = undefined
+    await settings.executeJavaScript("document.querySelector('#proxy-retry').click()")
+    await until(
+      () =>
+        settings.executeJavaScript(
+          `document.querySelector('#proxy-status')?.textContent === ${JSON.stringify(copy.proxyUnavailable)}`,
+        ),
+      "proxy unavailable with a retained draft",
+    )
+    settingsHost.proxy = proxyHost
+    await settings.executeJavaScript("document.querySelector('#proxy-retry').click()")
+    await until(
+      () =>
+        settings.executeJavaScript(
+          "!document.querySelector('#proxy-url').disabled && document.querySelector('#proxy-url').value === 'http://draft.example:7890'",
+        ),
+      "proxy retry preserves edits and recovers its capability",
+    )
     const closing = Promise.withResolvers<void>()
     const beforeClose = requests
     const disconnected = aborted
@@ -994,6 +1100,37 @@ async function main() {
     await until(
       () => settings.executeJavaScript("!(document.querySelector('#save')?.disabled ?? true)"),
       "settings reopen after cancelled read",
+    )
+    await until(
+      () => settings.executeJavaScript("document.querySelector('#proxy-url')?.value === 'http://draft.example:7890'"),
+      "non-secret draft survives closing settings",
+    )
+    assert.equal(await settings.executeJavaScript("document.querySelector('#nexus-native-token').value"), "")
+    await settings.executeJavaScript(`{
+      const input = document.querySelector('#proxy-url');
+      input.value = 'socks5://localhost:1080';
+      input.dispatchEvent(new Event('input', {bubbles:true}));
+      document.querySelector('#proxy-save').click();
+    }`)
+    await until(
+      () =>
+        settings.executeJavaScript(
+          `document.querySelector('#proxy-status')?.textContent === ${JSON.stringify(copy.proxyInvalid)} && !document.querySelector('#proxy-url').disabled`,
+        ),
+      "invalid proxy stays editable",
+    )
+
+    await openSelect(settings, "#proxy-mode [data-component=select-v2]")
+    await settings.executeJavaScript(
+      `[...document.querySelectorAll('[role=option]')].find(option => option.textContent.trim() === ${JSON.stringify(copy.proxyDefault)}).click()`,
+    )
+    await settings.executeJavaScript("document.querySelector('#proxy-save').click()")
+    await until(
+      () =>
+        settings.executeJavaScript(
+          "document.querySelector('#proxy-save').disabled && !document.querySelector('#proxy-retry').disabled",
+        ),
+      "proxy draft reset",
     )
     await settings.executeJavaScript("document.querySelector('button[data-value=general]').click()")
     assert.equal(first.shell.active(), first.shell.primary)
@@ -1267,6 +1404,10 @@ async function main() {
           localStorage.setItem('opencode-color-scheme', ${JSON.stringify(theme)});
           window.dispatchEvent(new StorageEvent('storage', {key: 'opencode-color-scheme', newValue: ${JSON.stringify(theme)}}));
         `)
+        await until(
+          () => first.bar.executeJavaScript(`document.documentElement.style.colorScheme === ${JSON.stringify(theme)}`),
+          "rail theme follows primary",
+        )
         first.win.setSize(width, 700)
         await until(
           async () =>
@@ -1398,7 +1539,13 @@ async function main() {
       `window.fixtureRpc('PluginCall', ${JSON.stringify({
         ipc: "sigmaagents.settings",
         method: "pairNative",
-        input: { origin: nexusBackend.origin, directory, model: "fixture/model", workspace: "workspace", token: "member-fixture" },
+        input: {
+          origin: nexusBackend.origin,
+          directory,
+          model: "fixture/model",
+          workspace: "workspace",
+          token: "member-fixture",
+        },
       })})`,
     )
     await first.bar.executeJavaScript("window.desktopTabs.select('nexus-ui')")
@@ -1413,7 +1560,9 @@ async function main() {
     assert.equal(connection.body.workspace, "Fixture workspace")
     assert.equal(await nexus.executeJavaScript("typeof window.electron"), "undefined")
     assert(!JSON.stringify(connection).includes("member-fixture"))
-    await settings.executeJavaScript("window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'disconnectNative'})")
+    await settings.executeJavaScript(
+      "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'disconnectNative'})",
+    )
     await until(
       () => first.bar.executeJavaScript("!document.querySelector('#tabs button[title=\"Nexus UI\"]')"),
       "Nexus button hidden after reset",
@@ -1573,7 +1722,7 @@ async function main() {
     await api.dispose()
     server.closeAllConnections()
     server.close()
-    app.exit(code)
+    app.exit(exceptions.length ? 1 : code)
   }
 }
 

@@ -96,3 +96,14 @@ test("multiple local agents sharing a renderer keep separate views and obey thei
   f.controller.dispose()
   expect(f.releases).toEqual(["second", "opencode", "renderer", "second"])
 })
+
+test("disposal is terminal: selecting or disposing again never reacquires a view", () => {
+  const f = fixture()
+  f.controller.select("site")
+  f.controller.dispose()
+  f.controller.dispose()
+  f.controller.select("renderer")
+  expect(f.creations).toEqual(["site"])
+  expect(f.releases).toEqual(["opencode", "site"])
+  expect(f.controller.views()).toEqual([])
+})

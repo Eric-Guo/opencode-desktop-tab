@@ -1,0 +1,143 @@
+@import "@opencode/ui/styles";
+@import "@opencode/ui/styles/tokens";
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+body {
+  background: var(--background-base);
+  color: var(--text-base);
+  font-family: var(--font-family-sans);
+  user-select: none;
+  -webkit-app-region: drag;
+}
+.agent-rail {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 80px;
+  height: 100%;
+  padding: 6px 8px 8px;
+  gap: 4px;
+}
+body[data-platform="darwin"] .agent-rail {
+  padding-top: 40px;
+}
+.agent-rail nav {
+  width: 100%;
+}
+#page-navigation {
+  display: flex;
+  flex-shrink: 0;
+  height: 24px;
+}
+#tabs {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  gap: 4px;
+}
+#tools {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+}
+.agent-rail button {
+  box-sizing: border-box;
+  position: relative;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-weak);
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  flex-shrink: 0;
+}
+.agent-rail button:hover:not(:disabled),
+.agent-rail button[data-active="true"] {
+  background: var(--background-weak);
+  color: var(--text-strong);
+}
+.agent-rail button:focus-visible {
+  outline: 2px solid var(--text-strong);
+  outline-offset: -2px;
+}
+.agent-rail button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.agent-rail button[hidden] {
+  display: none;
+}
+.navigation-button {
+  width: 20px;
+  height: 24px;
+  border-radius: 6px;
+}
+.navigation-button svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+  margin: auto;
+}
+.tab-button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 60px;
+  min-height: 60px;
+  border-radius: 8px;
+  gap: 4px;
+}
+.tab-button[data-active="true"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 18px;
+  width: 3px;
+  height: 24px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.tab-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  font-size: 22px;
+}
+.tab-icon svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+.tab-label {
+  font-size: 10px;
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-compact);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.tool {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 36px;
+  border-radius: 8px;
+}

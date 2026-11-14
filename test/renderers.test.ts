@@ -26,6 +26,11 @@ test("shares desktop and agent dependencies while preserving branch aliases, the
     process.platform === "win32" ? "junction" : "dir",
   )
   await Promise.all([
+    Bun.write(
+      join(directory, "desktop-tab/src/renderer/tabbar.html"),
+      '<html><script type="module" src="./tabbar.tsx"></script></html>',
+    ),
+    Bun.write(join(directory, "desktop-tab/src/renderer/tabbar.tsx"), 'document.body.textContent = "Rail"'),
     Bun.write(join(directory, "desktop-tab/package.json"), '{"type":"module"}'),
     Bun.write(join(directory, "shared.ts"), "export const shared = Math.random()"),
     ...renderers.flatMap((name) => [

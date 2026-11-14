@@ -7,6 +7,8 @@ import type { ServiceConnection } from "@opencode/nexus-ui/desktop"
 
 const partition = "persist:desktop-tab-nexus-ui"
 const origin = "oc://renderer"
+const leases = new Set<number>()
+const resource: { bridge?: ReturnType<typeof createDesktopBridge> } = {}
 
 export function createNexusRenderer(
   host: DesktopWindowHost,
@@ -14,8 +16,8 @@ export function createNexusRenderer(
   connection: () => Promise<ServiceConnection>,
 ) {
   const target = session.fromPartition(partition)
+  const storage = host.storage
   if (!target.protocol.isProtocolHandled("oc")) {
-    let bridge: ReturnType<typeof createDesktopBridge> | undefined
     target.protocol.handle("oc", async (request) => {
       const url = new URL(request.url)
       if (url.host !== "renderer") return new Response(null, { status: 404 })
@@ -29,16 +31,14 @@ export function createNexusRenderer(
       }
 
       try {
-        bridge ??= (async () => {
+        resource.bridge ??= (async () => {
           const { createDesktopBridge } = await import("@opencode/nexus-ui/desktop")
 
-          return createDesktopBridge(
-            () => nativeConfiguration(host.storage, connection),
-          )
+          return createDesktopBridge(() => nativeConfiguration(storage, connection))
         })()
 
         return await (
-          await bridge
+          await resource.bridge
         )(request)
       } catch {
         return Response.json({ error: "Could not reach the local Nexus bridge." }, { status: 503 })
@@ -50,19 +50,30 @@ export function createNexusRenderer(
   const view = new WebContentsView({
     webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true },
   })
-  host.trackContents(view.webContents)
-  view.webContents.setWindowOpenHandler(({ url }) => {
+  const contents = view.webContents
+  const id = contents.id
+  leases.add(id)
+  contents.once("destroyed", () => {
+    leases.delete(id)
+    if (leases.size) return
+    target.protocol.unhandle("oc")
+    const pending = resource.bridge
+    delete resource.bridge
+    void pending?.then((bridge) => bridge.dispose()).catch((error) => host.log("Nexus bridge disposal failed", error))
+  })
+  host.trackContents(contents)
+  contents.setWindowOpenHandler(({ url }) => {
     host.openExternal(url)
     return { action: "deny" }
   })
-  view.webContents.on("will-navigate", (event, destination) => {
+  contents.on("will-navigate", (event, destination) => {
     if (destination === url) return
     event.preventDefault()
     host.openExternal(destination)
   })
-  void Promise.resolve(host.prepareNetwork?.(view.webContents))
+  void Promise.resolve(host.prepareNetwork?.(contents))
     .then(() => {
-      if (!view.webContents.isDestroyed()) return view.webContents.loadURL(url)
+      if (!contents.isDestroyed()) return contents.loadURL(url)
     })
     .catch((error) => host.log("Nexus renderer load failed", error))
   return view

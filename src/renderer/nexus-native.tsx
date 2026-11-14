@@ -1,10 +1,11 @@
-import { For, Show, createSignal, onCleanup, onMount } from "solid-js"
+import { For, Show, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
 import { usePlugin } from "@opencode/plugin/gui"
 import { Button } from "@opencode/ui/button"
 import { TextInput } from "@opencode/ui/text-input"
-import { Settings, type NativeStatus } from "../shared/settings"
+import type { NativeStatus, NativeSetup } from "../shared/settings"
 import type definition from "../shared/plugin"
+import { createSettingsSection } from "./section"
 
 const fields = [
   ["origin", "nativeOrigin"],
@@ -14,81 +15,126 @@ const fields = [
   ["token", "nativeMember"],
 ] as const
 
+type Action = { action: "pair"; setup: typeof NativeSetup.Type } | { action: "disconnect" }
+
 export default function NativeNexusSettings() {
   const ctx = usePlugin<typeof definition>()
-  const api = ctx.main(Settings)
   const ui = ctx.ui
-  const [form, update] = createStore({ origin: "", model: "", workspace: "", directory: "", token: "" })
-  const [status, setStatus] = createSignal<NativeStatus | null>(null)
-  const [busy, setBusy] = createSignal(false)
-  const [error, setError] = createSignal("")
-  const owner = new AbortController()
-  const signal = AbortSignal.any([owner.signal, ctx.signal])
-  onCleanup(() => owner.abort())
-  async function run(action: "status" | "pair" | "disconnect") {
-    if (busy()) return
-    setBusy(true)
-    setError("")
-    try {
-      const state =
-        action === "pair"
-          ? await api.pairNative(form, { signal })
-          : action === "disconnect"
-            ? await api.disconnectNative({ signal })
-            : await api.nativeStatus({ signal })
-      if (signal.aborted) return
-      setStatus(state)
-      if (state?.origin)
-        update({ origin: state.origin, model: state.model, workspace: state.workspace, directory: state.directory })
-      if (action === "pair") update("token", "")
-    } catch (cause) {
-      if (!signal.aborted) setError(cause instanceof Error ? cause.message : ctx.t("nexusFailed"))
-    } finally {
-      setBusy(false)
-    }
-  }
-  onMount(() => {
-    void run("status")
+  const [form, update] = ctx.storage.memory("native-draft", {
+    initial: { origin: "", model: "", workspace: "", directory: "", dirty: false },
   })
+  const [secret, setSecret] = createStore({ token: "" })
+  const section = createSettingsSection<NativeStatus | null, Action>({
+    section: "nexus",
+    read: (api, signal) => api.nativeStatus({ signal }),
+    write: (api, input, signal) =>
+      input.action === "pair" ? api.pairNative(input.setup, { signal }) : api.disconnectNative({ signal }),
+    apply(state, saved) {
+      if (saved) setSecret("token", "")
+      if (!state?.origin || (form.dirty && !saved)) return
+      update((draft) => {
+        draft.origin = state.origin
+        draft.model = state.model
+        draft.workspace = state.workspace
+        draft.directory = state.directory
+        draft.dirty = false
+      })
+    },
+  })
+  onCleanup(() => setSecret("token", ""))
+  const change = (key: (typeof fields)[number][0], value: string) => {
+    if (key === "token") return setSecret("token", value)
+    update((draft) => {
+      draft[key] = value
+      draft.dirty = true
+    })
+  }
+  const pair = () =>
+    section.save({
+      action: "pair",
+      setup: {
+        origin: form.origin,
+        model: form.model,
+        workspace: form.workspace,
+        directory: form.directory,
+        token: secret.token,
+      },
+    })
+  const error = () => {
+    if (section.state().type === "failed") return ctx.t("nexusFailed")
+    const unavailable = section.unavailable()
+    return unavailable ? ctx.t(unavailable) : ""
+  }
   return (
-    <Show when={status()} fallback={
-      <ui.SettingsSection title={ctx.t("nativeNexus")} footer={
-        <Button type="button" disabled={busy()} onClick={() => void run("status")}>{ctx.t("nativeRefresh")}</Button>
-      }>
-        <p data-action="sigma-nexus" role="status">{busy() ? ctx.t("nexusLoading") : error() || ctx.t("nativeUnavailable")}</p>
-      </ui.SettingsSection>
-    }>
+    <Show
+      when={section.value()}
+      fallback={
+        <ui.SettingsSection
+          title={ctx.t("nativeNexus")}
+          footer={
+            <Button type="button" disabled={section.busy() || !section.available()} onClick={() => section.refresh()}>
+              {ctx.t("nativeRefresh")}
+            </Button>
+          }
+        >
+          <p data-action="sigma-nexus" role="status">
+            {section.busy() ? ctx.t("nexusLoading") : error() || ctx.t("nativeUnavailable")}
+          </p>
+        </ui.SettingsSection>
+      }
+    >
       {(state) => (
         <>
           <ui.SettingsSection
             title={ctx.t("nativeNexus")}
             footer={
               <>
-                <Button type="button" disabled={busy()} onClick={() => void run("status")}>
+                <Button
+                  type="button"
+                  disabled={section.busy() || !section.available()}
+                  onClick={() => section.refresh()}
+                >
                   {ctx.t("nativeRefresh")}
                 </Button>
                 <Show
                   when={state().state === "unpaired"}
                   fallback={
-                    <Button type="button" disabled={busy()} onClick={() => void run("disconnect")}>
+                    <Button
+                      type="button"
+                      disabled={section.busy() || !section.available()}
+                      onClick={() => section.save({ action: "disconnect" })}
+                    >
                       {ctx.t("nativeDisconnect")}
                     </Button>
                   }
                 >
                   <Button
                     type="button"
-                    disabled={busy() || !form.origin || !form.model || !form.directory || !form.token}
-                    onClick={() => void run("pair")}
+                    disabled={
+                      section.busy() ||
+                      !section.available() ||
+                      !form.origin ||
+                      !form.model ||
+                      !form.directory ||
+                      !secret.token
+                    }
+                    onClick={() => pair()}
                   >
                     {ctx.t("nativePair")}
                   </Button>
                 </Show>
                 <Show when={state().state === "ready"}>
-                  <Button type="button" disabled={busy() || !form.token} onClick={() => void run("pair")}>
+                  <Button
+                    type="button"
+                    disabled={section.busy() || !section.available() || !secret.token}
+                    onClick={() => pair()}
+                  >
                     {ctx.t("nativeSaveMember")}
                   </Button>
                 </Show>
-                <p role="status">{error() || state().error || state().state}</p>
+                <p role="status">
+                  {error() || (state().error ? ctx.t("nexusFailed") : ctx.t(`nativeState.${state().state}`))}
+                </p>
                 <Show when={state().pairing}>
                   {(pairing) => (
                     <a href={pairing().url} target="_blank" rel="noreferrer">
@@ -101,16 +147,21 @@ export default function NativeNexusSettings() {
           >
             <For each={fields}>
               {([key, label]) => (
-                <ui.SettingsRow id={key === "origin" ? "sigma-nexus" : undefined} title={<label for={"nexus-native-" + key}>{ctx.t(label)}</label>}>
+                <ui.SettingsRow
+                  id={key === "origin" ? "sigma-nexus" : undefined}
+                  title={<label for={"nexus-native-" + key}>{ctx.t(label)}</label>}
+                >
                   <TextInput
                     id={"nexus-native-" + key}
                     type={key === "token" ? "password" : "text"}
                     autocomplete="off"
                     disabled={
-                      busy() || (state().state !== "unpaired" && !(key === "token" && state().state === "ready"))
+                      section.busy() ||
+                      !section.available() ||
+                      (state().state !== "unpaired" && !(key === "token" && state().state === "ready"))
                     }
-                    value={form[key]}
-                    onInput={(event) => update(key, event.currentTarget.value)}
+                    value={key === "token" ? secret.token : form[key]}
+                    onInput={(event) => change(key, event.currentTarget.value)}
                   />
                 </ui.SettingsRow>
               )}

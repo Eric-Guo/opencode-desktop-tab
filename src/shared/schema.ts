@@ -8,12 +8,26 @@ export const AgentStorageKeys = Schema.Struct({
 export type AgentStorageKeys = typeof AgentStorageKeys.Type
 
 export const TabsState = Schema.Struct({
+  presentation: Schema.optional(
+    Schema.Struct({
+      mode: Schema.Literals(["light", "dark"]),
+      locale: Schema.String,
+      motion: Schema.optional(Schema.Literals(["reduce", "full"])),
+      direction: Schema.Literals(["ltr", "rtl"]),
+      variables: Schema.Record(Schema.String, Schema.String),
+      stylesheets: Schema.Array(Schema.String),
+    }),
+  ),
   active: Schema.String,
   ssoConfigured: Schema.Boolean,
   tabs: Schema.Array(
     Schema.Struct({ id: Schema.String, title: Schema.String, label: Schema.String, skipDisplay: Schema.Boolean }),
   ),
-  navigation: Schema.Struct({ canGoBack: Schema.Boolean, canGoForward: Schema.Boolean }),
+  navigation: Schema.Struct({
+    load: Schema.optional(Schema.Literals(["loading", "ready", "failed"])),
+    canGoBack: Schema.Boolean,
+    canGoForward: Schema.Boolean,
+  }),
 })
 export type TabsState = typeof TabsState.Type
 

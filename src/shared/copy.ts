@@ -1,5 +1,16 @@
 // English source copy retained from the fork. Business UI copy belongs to this package.
 const en = {
+  settingsDisabled: "Settings are unavailable while the SigmaAgents plugin is inactive.",
+  settingsFailed: "Settings could not connect. Reload the SigmaAgents plugin to retry.",
+  settingsUnavailable: "Settings are reconnecting. Your edits are preserved.",
+  "nativeState.unpaired": "Unpaired",
+  "nativeState.pairing": "Pairing",
+  "nativeState.connecting": "Connecting",
+  "nativeState.ready": "Ready",
+  "nativeState.error": "Connection failed",
+  nativeTokenRequired: "Enter the Human member token for this Nexus origin.",
+  nativeStorageUnavailable: "Secure credential storage is unavailable.",
+  nativeOriginChanged: "The paired Nexus origin changed. Refresh the connection.",
   imageTitle: "Image generation model",
   imageDescription: "Choose the default image model. Project and managed configuration can override this preference.",
   imageDefault: "Use distribution default",
@@ -150,10 +161,11 @@ const zh = {
   nexusDescription: "将 OpenCode 服务与 Nexus 配对，并选择项目目录。",
   nexusLoading: "正在加载 Nexus 设置…",
   nexusFailed: "无法加载或保存 Nexus 设置。请重试。",
-} satisfies Record<keyof typeof en, string>
+} satisfies Partial<Record<keyof typeof en, string>>
 
-export const copy = {
+const rail = {
   pageNavigation: "Page navigation",
+  pageLoadFailed: "Page could not be loaded. Refresh to retry.",
   back: "Back",
   reload: "Refresh page",
   forward: "Forward",
@@ -164,7 +176,12 @@ export const copy = {
   help: "Help",
   settings: "Settings",
   debug: "Debug",
-  ...en,
+}
+
+export const copy = { ...rail, ...en }
+
+export function railCopy(locale: string) {
+  return { ...copy, ...(locale === "zh" ? zh : {}) }
 }
 
 export const settingsMessages = { en, zh }

@@ -45,7 +45,7 @@ export const NativeSetup = Schema.Struct({
   token: Schema.String,
 })
 const NativeStatus = Schema.Struct({
-  state: Schema.String,
+  state: Schema.Literals(["unpaired", "pairing", "connecting", "ready", "error"]),
   origin: Schema.String,
   model: Schema.String,
   workspace: Schema.String,
@@ -57,6 +57,7 @@ export type NativeStatus = typeof NativeStatus.Type
 
 export const Settings = Ipc.define({
   id: "sigmaagents.settings",
+  events: { changed: Schema.Literals(["search", "image", "proxy", "nexus"]) },
   methods: {
     get: { output: SearchSettings },
     set: { input: SearchProvider, output: SearchSettings },

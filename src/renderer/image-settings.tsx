@@ -1,107 +1,59 @@
-import { createMemo, createSignal, onCleanup, onMount } from "solid-js"
-import { createStore } from "solid-js/store"
-import { createKeyed, createLatest, usePlugin } from "@opencode/plugin/gui"
+import { createMemo } from "solid-js"
+import { usePlugin } from "@opencode/plugin/gui"
 import { Button } from "@opencode/ui/button"
 import { Select } from "@opencode/ui/select"
-import { Settings } from "../shared/settings"
 import type { ImageSettings } from "../shared/settings"
 import type definition from "../shared/plugin"
-import type { settingsMessages } from "../shared/copy"
+import { createSettingsSection } from "./section"
 
 export default function ImageSettingsSection() {
   const ctx = usePlugin<typeof definition>()
-  const api = ctx.main(Settings)
   const ui = ctx.ui
-  const [revision, setRevision] = createSignal(1)
-  const [state, setState] = createStore({
-    settings: undefined as ImageSettings | undefined,
-    selected: "",
-    dirty: false,
-    busy: false,
-    message: "" as keyof typeof settingsMessages.en | "",
+  const [draft, edit] = ctx.storage.memory("image-draft", { initial: { selected: "", dirty: false } })
+  const section = createSettingsSection<ImageSettings, string | null>({
+    section: "image",
+    read: (api, signal) => api.getImage({ signal }),
+    write: (api, value, signal) => api.setImage(value, { signal }),
+    apply(settings, saved) {
+      if (draft.dirty && !saved) return
+      edit((draft) => {
+        draft.selected = typeof settings.saved === "string" ? settings.saved : ""
+        draft.dirty = false
+      })
+    },
   })
-  const owner = new AbortController()
-  const signal = AbortSignal.any([ctx.signal, owner.signal])
-  onCleanup(() => owner.abort())
-
   const choices = createMemo(() => {
-    const models = state.settings?.models ?? []
-    const selected = state.selected
+    const models = section.value()?.models ?? []
     return [
       { id: "", name: ctx.t("imageDefault") },
       ...models,
-      ...(selected && !models.some((item) => item.id === selected) ? [{ id: selected, name: selected }] : []),
+      ...(draft.selected && !models.some((item) => item.id === draft.selected)
+        ? [{ id: draft.selected, name: draft.selected }]
+        : []),
     ]
   })
-
-  function apply(settings: ImageSettings, saved: boolean) {
-    setState({
-      settings,
-      ...(!state.dirty || saved
-        ? { selected: typeof settings.saved === "string" ? settings.saved : "", dirty: false }
-        : {}),
-      message:
-        settings.saved !== null && settings.saved !== settings.selection
-          ? "searchOverridden"
-          : typeof settings.selection === "string" && !settings.models.some((item) => item.id === settings.selection)
-            ? "imageUnavailable"
-            : !settings.models.length
-              ? "imageEmpty"
-              : saved
-                ? "imageSaved"
-                : "",
-    })
+  const message = () => {
+    const state = section.state()
+    if (state.type === "waiting")
+      return state.reason === "pending"
+        ? "settingsUnavailable"
+        : state.reason === "failed"
+          ? "settingsFailed"
+          : "settingsDisabled"
+    if (state.type === "loading") return "imageLoading"
+    if (state.type === "saving") return "imageSaving"
+    if (state.type === "failed") return "imageFailed"
+    if (!state.value) return ""
+    if (state.value.saved !== null && state.value.saved !== state.value.selection) return "searchOverridden"
+    if (
+      typeof state.value.selection === "string" &&
+      !state.value.models.some((item) => item.id === state.value?.selection)
+    )
+      return "imageUnavailable"
+    if (!state.value.models.length) return "imageEmpty"
+    return state.type === "ready" && state.saved ? "imageSaved" : ""
   }
-
-  createLatest(revision, (_revision, signal) => {
-    setState({ busy: true, message: "imageLoading" })
-    return api
-      .getImage({ signal })
-      .then((settings) => {
-        if (!signal.aborted) apply(settings, false)
-      })
-      .catch(() => {
-        if (!signal.aborted) setState("message", "imageFailed")
-      })
-      .finally(() => {
-        if (!signal.aborted) setState("busy", false)
-      })
-  })
-
-  function save() {
-    if (state.busy || !state.settings) return
-    setState({ busy: true, message: "imageSaving" })
-    void api
-      .setImage(state.selected || null, { signal })
-      .then((settings) => {
-        if (!signal.aborted) apply(settings, true)
-      })
-      .catch(() => {
-        if (!signal.aborted) setState("message", "imageFailed")
-      })
-      .finally(() => {
-        if (!signal.aborted) setState("busy", false)
-      })
-  }
-
-  const refresh = () => setRevision((value) => value + 1)
-  createKeyed(
-    () =>
-      ctx.servers
-        .list()
-        .map((id) => ctx.servers.get(id))
-        .find((server) => server?.builtin && server.connected),
-    (server) => {
-      refresh()
-      onCleanup(
-        server.data.listen(({ details }) => {
-          if (["model.updated", "config.updated", "server.connected"].includes(details.type)) refresh()
-        }),
-      )
-    },
-  )
-  onMount(() => window.addEventListener("focus", refresh))
-  onCleanup(() => window.removeEventListener("focus", refresh))
+  const save = () => section.save(draft.selected || null)
 
   return (
     <ui.SettingsSection
@@ -111,17 +63,17 @@ export default function ImageSettingsSection() {
             <Button
               id="image-save"
               variant="submit"
-              disabled={state.busy || !state.settings || !state.dirty}
+              disabled={!section.available() || section.busy() || !section.value() || !draft.dirty}
               onClick={save}
             >
               {ctx.t("searchSave")}
             </Button>
-            <Button id="image-retry" disabled={state.busy} onClick={refresh}>
+            <Button id="image-retry" disabled={!section.available() || section.busy()} onClick={section.refresh}>
               {ctx.t("retry")}
             </Button>
           </div>
           <p id="image-status" role="status" aria-live="polite">
-            {state.message && ctx.t(state.message)}
+            {message() && ctx.t(message())}
           </p>
           <p>{ctx.t("imageCredentialNote")}</p>
         </div>
@@ -136,31 +88,37 @@ export default function ImageSettingsSection() {
           <Select
             aria-labelledby="image-title"
             options={choices()}
-            current={choices().find((item) => item.id === state.selected)}
+            current={choices().find((item) => item.id === draft.selected)}
             value={(item) => item.id}
             label={(item) => item.name}
             placement="bottom-end"
             gutter={6}
-            disabled={state.busy || !state.settings}
-            onSelect={(item) => item && setState({ selected: item.id, dirty: true })}
+            disabled={!section.available() || section.busy() || !section.value()}
+            onSelect={(item) =>
+              item &&
+              edit((draft) => {
+                draft.selected = item.id
+                draft.dirty = true
+              })
+            }
           />
         </div>
       </ui.SettingsRow>
       <ui.SettingsRow title={ctx.t("imageEffective")}>
         <span id="image-effective" class="sigma-settings-value">
-          {state.settings?.selection === false
+          {section.value()?.selection === false
             ? ctx.t("imageDisabled")
-            : state.settings?.selection || ctx.t("imageAutomatic")}
+            : section.value()?.selection || ctx.t("imageAutomatic")}
         </span>
       </ui.SettingsRow>
       <ui.SettingsRow title={ctx.t("searchFile")}>
         <code id="image-file" class="sigma-settings-value">
-          {state.settings?.file}
+          {section.value()?.file}
         </code>
       </ui.SettingsRow>
       <ui.SettingsRow title={ctx.t("searchSource")}>
         <code id="image-source" class="sigma-settings-value">
-          {state.settings?.source ?? "—"}
+          {section.value()?.source ?? "—"}
         </code>
       </ui.SettingsRow>
     </ui.SettingsSection>

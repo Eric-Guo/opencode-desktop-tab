@@ -1,7 +1,7 @@
 import { safeStorage } from "electron"
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import type { DesktopExtensionServices, DesktopExtensionStore } from "@opencode/desktop/extension"
-import { nexusService } from "@opencode/nexus-ui/desktop"
+import type { serviceClient } from "./service-client"
 import type { Storage } from "@opencode/plugin/gui/main"
 import { NativeSetup } from "../shared/settings"
 
@@ -21,29 +21,38 @@ export function nativeConfiguration(
   }
 }
 
-export async function pairNative(storage: Storage, host: DesktopExtensionServices, setup: typeof NativeSetup.Type) {
-  if (!setup.token.trim()) throw new Error("Enter the Human member token for this Nexus origin.")
+export class NativeFailure extends Schema.TaggedError<NativeFailure>()("NativeFailure", {
+  reason: Schema.Literals(["nativeTokenRequired", "nativeStorageUnavailable", "nativeOriginChanged"]),
+}) {}
+
+export const pairNative = Effect.fn("DesktopTab.pairNative")(function* (
+  storage: Storage,
+  service: Effect.Success<ReturnType<typeof serviceClient>>["experimental"]["nexus"],
+  setup: typeof NativeSetup.Type,
+) {
+  if (!setup.token.trim()) return yield* Effect.fail(new NativeFailure({ reason: "nativeTokenRequired" }))
   if (
     !safeStorage.isEncryptionAvailable() ||
     (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text")
   )
-    throw new Error("Secure credential storage is unavailable.")
-  const origin = new URL(setup.origin.trim()).origin
-  const service = nexusService(await host.connection())
-  const current = await service.status()
+    return yield* Effect.fail(new NativeFailure({ reason: "nativeStorageUnavailable" }))
+
+  const origin = yield* Effect.try(() => new URL(setup.origin.trim()).origin)
+  const current = yield* service.status()
   const status =
     current.state === "unpaired"
-      ? await service.pair({
+      ? yield* service.pair({
           origin,
           model: setup.model.trim(),
           directory: setup.directory.trim(),
           workspace: setup.workspace.trim(),
         })
       : current
-  if (status.origin !== origin) throw new Error("The paired Nexus origin changed. Refresh the connection.")
+  if (status.origin !== origin) return yield* Effect.fail(new NativeFailure({ reason: "nativeOriginChanged" }))
+
   const token = safeStorage.encryptString(setup.token.trim()).toString("base64")
   storage
     .store("nexus-native", { schema: Record, initial: { origin: "", token: "" } })
     .set({ origin: status.origin, token })
   return status
-}
+})

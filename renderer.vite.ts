@@ -3,6 +3,8 @@ import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { defineConfig, normalizePath, type Plugin } from "vite"
 
+const railRoot = normalizePath(fileURLToPath(new URL("./src/renderer/", import.meta.url)))
+
 const renderers = ["7777", "plm-meeting", "nexus-ui"].map((name) => ({
   name,
   root: normalizePath(fileURLToPath(new URL(`../${name}/`, import.meta.url))),
@@ -32,18 +34,22 @@ const agents: Plugin = {
         build: {
           manifest: true,
           rolldownOptions: {
-            input: Object.fromEntries(
-              renderers.map((renderer) => [
-                renderer.name,
-                normalizePath(resolve(config.root ?? process.cwd(), "sigma-agents", `${renderer.name}.html`)),
-              ]),
-            ),
+            input: {
+              rail: normalizePath(resolve(config.root ?? process.cwd(), "desktop-tab/tabbar.html")),
+              ...Object.fromEntries(
+                renderers.map((renderer) => [
+                  renderer.name,
+                  normalizePath(resolve(config.root ?? process.cwd(), "sigma-agents", `${renderer.name}.html`)),
+                ]),
+              ),
+            },
           },
         },
       }
     },
   },
   async resolveId(id, importer) {
+    if (normalizePath(id).endsWith("/desktop-tab/tabbar.html")) return id
     if (renderers.some((renderer) => normalizePath(id).endsWith(`/sigma-agents/${renderer.name}.html`))) return id
 
     if (!id.startsWith("#desktop-tab-source/")) return
@@ -59,6 +65,13 @@ const agents: Plugin = {
     )
   },
   load(id) {
+    if (normalizePath(id).endsWith("/desktop-tab/tabbar.html")) {
+      this.addWatchFile(`${railRoot}tabbar.html`)
+      return readFileSync(`${railRoot}tabbar.html`, "utf8").replace(
+        'src="./tabbar.tsx"',
+        `src="/@fs/${railRoot}tabbar.tsx"`,
+      )
+    }
     const renderer = renderers.find((renderer) => normalizePath(id).endsWith(`/sigma-agents/${renderer.name}.html`))
 
     if (!renderer) return

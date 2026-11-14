@@ -16,10 +16,25 @@ OpenCode owns application lifecycle, managed service discovery, native menus, th
 Settings are a bundled `sigmaagents` GUI plugin with separate lazy main and window entries. Its
 `Ipc.define` contract uses the host's MessagePort transport and primary-renderer authorization.
 The main entry resolves the current service connection and uses the generated Effect client through
-Electron's network stack; credentials stay in main. Settings requests are cancelled with their page
+Electron's network stack; credentials stay in main. Settings reads are cancelled with their page
 or plugin instance. The sidebar uses `createPanel` and retains its narrow preload, while external
 site and account APIs remain compatible. The shared plugin declaration carries the existing copy;
 conversation UI stays in the separate agent renderer packages.
+
+Settings sections use pure request machines and window-local plugin memory. Non-secret edits survive closing
+settings and reconnecting the plugin; passwords and member tokens are cleared when their form closes. Reads follow
+the caller's lifetime. Accepted writes finish under the main plugin's lifetime, with serialized configuration and
+Nexus changes and bounded request deadlines. Typed change events refresh the other windows.
+
+The agent rail is a Solid entry in the combined renderer build, still served as `desktop-tab/tabbar.html` through
+its isolated preload. Current API 1 hosts provide optional `connection` and `presentation` capabilities: presentation
+contains only resolved theme/font variables, locale/direction, and host-owned stylesheet URLs. The primary renderer
+alone can publish it. Older hosts retain the existing service callback and shared-style fallback. External sites
+keep their narrow compatibility APIs and receive no GUI-plugin transport.
+
+Tab selection and retention are a pure machine; native views and load operations belong to its driver. Cookie
+partitions share one restoration/listener lease while their views exist. The Nexus partition closes its loopback
+bridge when its final view closes, including when initialization finishes after the view was released.
 
 Its `environment` hook supplies `OPENCODE_CONFIG_DEFAULTS_DIR` for the bundled `thape-config` resources.
 The server loads these distribution defaults before standard user configuration. An inherited

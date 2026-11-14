@@ -1,0 +1,12 @@
+export const railIcons = {
+  back: '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none">\n            <path d="M12 15 7 10l5-5" stroke="currentColor" stroke-linecap="square" />\n          </svg>',
+  reload:
+    '<svg\n            aria-hidden="true"\n            viewBox="0 0 20 20"\n            fill="none"\n            stroke="currentColor"\n            stroke-width="1.25"\n            stroke-linecap="square"\n            stroke-linejoin="miter"\n          >\n            <path d="M15.7 7.2A6.25 6.25 0 1 0 16.25 10" />\n            <path d="M12.4 7.2h3.3V3.9" />\n          </svg>',
+  forward:
+    '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none">\n            <path d="m8 15 5-5-5-5" stroke="currentColor" stroke-linecap="square" />\n          </svg>',
+  login:
+    '<svg\n              viewBox="0 0 24 24"\n              fill="none"\n              stroke="currentColor"\n              stroke-width="1.6"\n              stroke-linecap="round"\n              stroke-linejoin="round"\n            >\n              <circle cx="12" cy="8" r="3.25" />\n              <path d="M5.5 20a6.5 6.5 0 0 1 13 0" />\n            </svg>',
+  help: '<svg\n              viewBox="0 0 24 24"\n              fill="none"\n              stroke="currentColor"\n              stroke-width="1.6"\n              stroke-linecap="round"\n              stroke-linejoin="round"\n            >\n              <circle cx="12" cy="12" r="9" />\n              <path d="M9.8 9a2.4 2.4 0 1 1 3.5 2.15c-.8.45-1.3 1.05-1.3 1.85v.4" />\n              <path d="M12 17h.01" />\n            </svg>',
+  settings:
+    '<svg\n              viewBox="0 0 24 24"\n              fill="none"\n              stroke="currentColor"\n              stroke-width="1.6"\n              stroke-linecap="round"\n              stroke-linejoin="round"\n            >\n              <circle cx="12" cy="12" r="3" />\n              <path\n                d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21h-4v-.08A1.7 1.7 0 0 0 9 19.37a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.63 15a1.7 1.7 0 0 0-1.55-1.03H3v-4h.08A1.7 1.7 0 0 0 4.63 9a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.63a1.7 1.7 0 0 0 1.03-1.55V3h4v.08A1.7 1.7 0 0 0 15 4.63a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.37 9a1.7 1.7 0 0 0 1.55 1.03H21v4h-.08A1.7 1.7 0 0 0 19.4 15Z"\n              />\n            </svg>',
+} as const
