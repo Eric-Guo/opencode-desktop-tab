@@ -200,8 +200,14 @@ export function createNexusBrowser(
         if (event.type === "embed") pages.set(event.tabID, event.embed)
         if (event.type === "focus") emit({ reveal: state.reveal + 1 })
         if (event.type === "state") {
-          if (!event.state) {
+          // A closed binding can still report its saved tab inventory.
+          if (
+            !event.state ||
+            event.error === "browser.pane.registration.closed" ||
+            event.error === "browser.pane.suspended"
+          ) {
             const status = event.error === "browser.pane.replaced" ? "replaced" : "disconnected"
+            pages.clear()
             emit({ status, tabs: [], focusedTabID: null })
           } else {
             const tabs = event.state.tabs

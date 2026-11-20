@@ -20,7 +20,8 @@ const RPC = Schema.Struct({
   }),
 })
 
-export function nexusBrowserFixture(directory: string, streams: Set<ServerResponse>) {
+export function nexusBrowserFixture(directory: string) {
+  const streams = new Set<ServerResponse>()
   let connectionID: string | undefined
   let result: ReturnType<typeof Promise.withResolvers<Browser.Outcome>> | undefined
   let command: Browser.Command | undefined
@@ -42,6 +43,18 @@ export function nexusBrowserFixture(directory: string, streams: Set<ServerRespon
   return {
     async handle(request: IncomingMessage, response: ServerResponse) {
       const path = request.url?.split("?")[0]
+      if (path === "/api/event" && request.url) {
+        const types = new URL(request.url, "http://fixture").searchParams.getAll("types")
+        if (!types.includes("rpc.experimental.browser.control")) return false
+
+        assert.deepEqual(types, ["rpc.experimental.browser.control"])
+        streams.add(response)
+        response.on("close", () => streams.delete(response))
+        response.setHeader("content-type", "text/event-stream")
+        response.write('data: {"id":"evt_nexus_browser_connected","type":"server.connected","data":{}}\n\n')
+        return true
+      }
+
       if (path === "/nexus-browser-page") {
         response
           .writeHead(200, { "content-type": "text/html" })
@@ -154,6 +167,8 @@ export function nexusBrowserFixture(directory: string, streams: Set<ServerRespon
       return true
     },
     attached: () => !!connectionID,
+    subscribed: () => streams.size > 0,
+    disconnect: () => streams.forEach((stream) => stream.destroy()),
     inventory: () => inventory,
     async open(url: string) {
       assert(connectionID)

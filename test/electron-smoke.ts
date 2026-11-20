@@ -118,7 +118,7 @@ async function main() {
   })
   const unpaired = { state: "unpaired", origin: "", model: "", directory: "", workspace: "" }
   let nexus = unpaired
-  const nexusBrowser = nexusBrowserFixture(directory, streams)
+  const nexusBrowser = nexusBrowserFixture(directory)
   const server = createServer(async (request, response) => {
     response.setHeader("access-control-allow-origin", "*")
     response.setHeader("access-control-allow-headers", "*")
@@ -1565,6 +1565,7 @@ async function main() {
     assert.equal(await nexus.executeJavaScript("typeof window.nexusBrowser.command"), "function")
 
     await until(async () => nexusBrowser.attached(), "Nexus owns a Browser attachment")
+    assert(nexusBrowser.subscribed(), "The Browser attachment subscribes only to Browser control events")
     const browserURL = origin + "/nexus-browser-page"
     assert.equal((await nexusBrowser.open(browserURL)).type, "success")
     const nexusRoot = first.win.contentView.children.find((root) =>
@@ -1600,6 +1601,32 @@ async function main() {
     await nexus.executeJavaScript("document.querySelector('button[aria-controls=nexus-browser-pane]').click()")
     await until(async () => page.getVisible(), "native browser page reopens with the pane")
 
+    nexusBrowser.disconnect()
+    await until(
+      () =>
+        nexus.executeJavaScript(
+          "document.querySelector('#nexus-browser-pane')?.textContent.includes('The desktop Browser is disconnected.')",
+        ),
+      "Nexus reports the Browser connection loss after navigation",
+    )
+    await until(async () => browserPage.isDestroyed(), "Nexus releases the disconnected Browser page")
+    await nexus.executeJavaScript(
+      "[...document.querySelectorAll('#nexus-browser-pane button')].find(button => button.textContent === 'Reconnect Browser').click()",
+    )
+    const restored = await until(
+      async () =>
+        nexusRoot.children.find(
+          (view) => view instanceof WebContentsView && view.webContents.getURL() === browserURL && view.getVisible(),
+        ),
+      "Nexus restores the native Browser page after reconnecting",
+    )
+    assert(restored instanceof WebContentsView)
+    const restoredPage = restored.webContents
+    assert.equal(
+      await restoredPage.executeJavaScript("document.querySelector('h1')?.textContent"),
+      "Native Nexus Browser page",
+    )
+
     await settings.executeJavaScript(
       "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'disconnectNative'})",
     )
@@ -1618,10 +1645,10 @@ async function main() {
     }
     assert(nexus.isDestroyed())
     await until(
-      async () => !nexusBrowser.attached() && browserPage.isDestroyed(),
+      async () => !nexusBrowser.attached() && restoredPage.isDestroyed(),
       "Nexus Browser detaches with the tab",
     )
-    console.info("Nexus Browser pane: attachment, navigation, visibility, and teardown passed")
+    console.info("Nexus Browser pane: attachment, navigation, visibility, reconnect, and teardown passed")
     await first.bar.executeJavaScript("window.desktopTabs.select('nexus-ui')")
     await loaded(first.shell.active())
     assert.equal(await first.shell.active().executeJavaScript("localStorage.getItem('draft')"), "Nexus draft")
