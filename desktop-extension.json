@@ -5,6 +5,7 @@
   "preload": "src/preload/index.ts",
   "preloads": {
     "tabbar": "src/preload/tabbar.ts",
+    "nexus-browser": "src/preload/nexus-browser.ts",
     "external-tab": "src/preload/external-tab.ts"
   },
   "rendererConfig": "renderer.vite.ts",

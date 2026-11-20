@@ -39,6 +39,7 @@ import { emitIpcEvent } from "../../desktop/src/main/ipc-events"
 import { MenuCommandTriggered } from "../../desktop/src/shared/ipc-rpc/events"
 import { createMockServerHandler } from "../../app/e2e/utils/mock-server"
 import { nexusFixture, verifyNexusSettings } from "./nexus"
+import { nexusBrowserFixture } from "./nexus-browser"
 // The shared API harness uses the probe's global declaration.
 import type {} from "../../app/e2e/utils/visual-stability/probe"
 
@@ -117,6 +118,7 @@ async function main() {
   })
   const unpaired = { state: "unpaired", origin: "", model: "", directory: "", workspace: "" }
   let nexus = unpaired
+  const nexusBrowser = nexusBrowserFixture(directory, streams)
   const server = createServer(async (request, response) => {
     response.setHeader("access-control-allow-origin", "*")
     response.setHeader("access-control-allow-headers", "*")
@@ -124,6 +126,7 @@ async function main() {
       response.writeHead(204).end()
       return
     }
+    if (await nexusBrowser.handle(request, response)) return
     if (request.url?.startsWith("/api/experimental/nexus/")) {
       if (request.headers.authorization !== "Basic " + Buffer.from("opencode:fixture-password").toString("base64"))
         return response.writeHead(401).end()
@@ -281,10 +284,6 @@ async function main() {
   await writeFile(
     join(rendererRoot, "sigma-agents/plm-meeting.html"),
     "<!doctype html><title>PLM Meeting</title><body>Meeting agent</body>",
-  )
-  await writeFile(
-    join(rendererRoot, "sigma-agents/nexus-ui.html"),
-    "<!doctype html><title>Nexus</title><body>Nexus agent</body>",
   )
   await mkdir(join(rendererRoot, "local-two"))
   await writeFile(
@@ -1551,8 +1550,11 @@ async function main() {
     await first.bar.executeJavaScript("window.desktopTabs.select('nexus-ui')")
     const nexus = first.shell.active()
     await loaded(nexus)
-    assert.equal(nexus.getURL(), "oc://renderer/sigma-agents/nexus-ui.html")
-    assert.equal(await nexus.executeJavaScript("document.title"), "Nexus")
+    assert.equal(nexus.getURL().split("#")[0], "oc://renderer/sigma-agents/nexus-ui.html")
+    await until(
+      () => nexus.executeJavaScript("Boolean(document.querySelector('[data-slot=session-header]'))"),
+      "Nexus conversation UI mounted",
+    )
     const connection = await nexus.executeJavaScript(`fetch('/api/7777/connection').then(async (response) => ({
       status: response.status, body: await response.json(),
     }))`)
@@ -1560,6 +1562,44 @@ async function main() {
     assert.equal(connection.body.workspace, "Fixture workspace")
     assert.equal(await nexus.executeJavaScript("typeof window.electron"), "undefined")
     assert(!JSON.stringify(connection).includes("member-fixture"))
+    assert.equal(await nexus.executeJavaScript("typeof window.nexusBrowser.command"), "function")
+
+    await until(async () => nexusBrowser.attached(), "Nexus owns a Browser attachment")
+    const browserURL = origin + "/nexus-browser-page"
+    assert.equal((await nexusBrowser.open(browserURL)).type, "success")
+    const nexusRoot = first.win.contentView.children.find((root) =>
+      root.children.some((view) => view instanceof WebContentsView && view.webContents === nexus),
+    )
+    assert(nexusRoot)
+    assert(nexusRoot.getVisible())
+    const page = await until(
+      async () =>
+        nexusRoot.children.find(
+          (view) => view instanceof WebContentsView && view.webContents.getURL() === browserURL && view.getVisible(),
+        ),
+      "Nexus shows the native browser page",
+    )
+    assert(page instanceof WebContentsView)
+    const browserPage = page.webContents
+    assert.equal(
+      await browserPage.executeJavaScript("document.querySelector('h1').textContent"),
+      "Native Nexus Browser page",
+    )
+    await until(
+      () =>
+        nexus.executeJavaScript(
+          "document.querySelector('#nexus-browser-pane button[aria-pressed=true]')?.textContent.includes('Nexus Browser fixture')",
+        ),
+      "Nexus shows the active Browser tab",
+    )
+    assert.equal(await browserPage.executeJavaScript("typeof window.nexusBrowser"), "undefined")
+    await nexus.executeJavaScript(
+      "document.querySelector('#nexus-browser-pane button[aria-label=\"Close Browser pane\"]').click()",
+    )
+    await until(async () => !page.getVisible(), "native browser page hides with the pane")
+    await nexus.executeJavaScript("document.querySelector('button[aria-controls=nexus-browser-pane]').click()")
+    await until(async () => page.getVisible(), "native browser page reopens with the pane")
+
     await settings.executeJavaScript(
       "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'disconnectNative'})",
     )
@@ -1577,6 +1617,11 @@ async function main() {
       assert.equal(await first.shell.active().executeJavaScript("localStorage.getItem('draft')"), null)
     }
     assert(nexus.isDestroyed())
+    await until(
+      async () => !nexusBrowser.attached() && browserPage.isDestroyed(),
+      "Nexus Browser detaches with the tab",
+    )
+    console.info("Nexus Browser pane: attachment, navigation, visibility, and teardown passed")
     await first.bar.executeJavaScript("window.desktopTabs.select('nexus-ui')")
     await loaded(first.shell.active())
     assert.equal(await first.shell.active().executeJavaScript("localStorage.getItem('draft')"), "Nexus draft")

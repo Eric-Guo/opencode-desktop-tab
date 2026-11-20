@@ -14,6 +14,7 @@ import { localRendererOptions } from "./local-renderer"
 import { createNexusRenderer } from "./nexus-renderer"
 import type { DesktopExtensionServices } from "@opencode/desktop/extension"
 import { Option, Schema } from "effect"
+import { BrowserPaneAction, BrowserPaneBounds } from "@opencode/nexus-ui/browser-pane"
 import definition from "../shared/plugin"
 import { Credentials, TabRequest } from "../shared/schema"
 import type { TabsState } from "../shared/schema"
@@ -23,10 +24,11 @@ function createExtension() {
     number,
     {
       contents: WebContents
-      role: "bar" | "renderer" | "site"
+      role: "bar" | "renderer" | "site" | "nexus"
       tab?: ExternalDesktopTab
       initialization?: DesktopTabInitialization
       request?: (request: TabRequest) => void
+      nexus?: ReturnType<typeof createNexusRenderer>
     }
   >()
   let services: DesktopExtensionServices | undefined
@@ -114,6 +116,11 @@ function createExtension() {
           requireClient(event, "site")
           return currentUser()
         },
+        "nexus-browser-refresh": (event) => requireBrowser(event).refresh(),
+        "nexus-browser-layout": (event, bounds) =>
+          requireBrowser(event).layout(Schema.decodeUnknownSync(BrowserPaneBounds)(bounds)),
+        "nexus-browser-command": (event, action) =>
+          requireBrowser(event).command(Schema.decodeUnknownSync(BrowserPaneAction)(action)),
       }
     },
   }
@@ -135,6 +142,8 @@ function createExtension() {
     configureContextMenu(primary, host)
     const namespace = `opencode.desktop-tabs.${host.id.replace(/[^a-zA-Z0-9._-]/g, "-")}.dat`
     const pageLoads = new Map<number, ReturnType<typeof trackPageLoad>>()
+    let nexus: ReturnType<typeof createNexusRenderer> | undefined
+
     pageLoads.set(primary.webContents.id, trackPageLoad(primary.webContents, sendState))
     const controller = createTabController(tabs, {
       primary,
@@ -143,12 +152,15 @@ function createExtension() {
           case "primary":
             return primary
           case "local": {
-            if (tab.id === "nexus-ui")
-              return createNexusRenderer(host, tab, async () => {
+            if (tab.id === "nexus-ui") {
+              nexus = createNexusRenderer(host, tab, async () => {
                 if (host.connection) return host.connection()
                 if (!services) throw new Error("The OpenCode service is unavailable.")
                 return services.connection()
               })
+              register(nexus.view.webContents, { role: "nexus", nexus })
+              return nexus.view
+            }
 
             const view = host.createRenderer(localRendererOptions(tab, process.env))
             register(view.webContents, { role: "renderer", initialization: initialization(tab) })
@@ -167,20 +179,31 @@ function createExtension() {
       attach(view) {
         pageLoads.set(view.webContents.id, trackPageLoad(view.webContents, sendState))
         configureContextMenu(view, host)
-        host.window.contentView.addChildView(view)
+        host.window.contentView.addChildView(nexus?.view === view ? nexus.root : view)
         view.webContents.on("did-navigate", sendState)
         view.webContents.on("did-navigate-in-page", sendState)
       },
       release(view) {
         pageLoads.delete(view.webContents.id)
-        if (!host.window.isDestroyed()) host.window.contentView.removeChildView(view === primary ? content : view)
+        const browser = nexus?.view === view ? nexus : undefined
+
+        if (!host.window.isDestroyed())
+          host.window.contentView.removeChildView(view === primary ? content : (browser?.root ?? view))
+        if (browser) {
+          browser.browser.close()
+          nexus = undefined
+        }
         if (!view.webContents.isDestroyed()) view.webContents.close({ waitForBeforeUnload: false })
       },
       changed(tab) {
         content.setVisible(tab.id === "opencode")
+        const showBrowser = tab.id === "nexus-ui"
+
+        nexus?.root.setVisible(showBrowser)
         host.setControlColor(tab.systemControlColor)
         win.contentView.addChildView(bar)
         layout()
+        nexus?.browser.visible(showBrowser)
         sendState()
         controller.active().webContents.focus()
       },
@@ -212,9 +235,10 @@ function createExtension() {
       const width = Math.min(80, bounds.width)
       bar.setBounds({ x: 0, y: 0, width, height: bounds.height })
       content.setBounds({ x: width, y: 0, width: Math.max(0, bounds.width - width), height: bounds.height })
+      nexus?.root.setBounds({ x: width, y: 0, width: Math.max(0, bounds.width - width), height: bounds.height })
       controller.views().forEach((view) =>
         view.setBounds({
-          x: view === primary ? 0 : width,
+          x: view === primary || view === nexus?.view ? 0 : width,
           y: 0,
           width: Math.max(0, bounds.width - width),
           height: bounds.height,
@@ -268,13 +292,22 @@ function createExtension() {
     }
   }
 
-  function requireClient(event: IpcMainInvokeEvent, role: "bar" | "renderer" | "site") {
+  function requireClient(event: IpcMainInvokeEvent, role: "bar" | "renderer" | "site" | "nexus") {
     const client = clients.get(event.sender.id)
     if (!client || client.role !== role || event.senderFrame !== event.sender.mainFrame)
       throw new Error("Invalid desktop tab sender")
     if (role === "site" && (!client.tab || new URL(event.senderFrame.url).origin !== new URL(client.tab.url).origin))
       throw new Error("Invalid desktop tab origin")
     return client
+  }
+
+  function requireBrowser(event: IpcMainInvokeEvent) {
+    const { nexus } = requireClient(event, "nexus")
+    const sender = new URL(event.senderFrame?.url ?? "about:blank")
+
+    sender.hash = ""
+    if (!nexus || sender.href !== nexus.url) throw new Error("Invalid Nexus Browser origin")
+    return nexus.browser
   }
 
   function currentUser() {

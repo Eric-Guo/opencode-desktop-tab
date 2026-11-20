@@ -1,8 +1,10 @@
-import { net, session, WebContentsView } from "electron"
+import { net, session, View, WebContentsView } from "electron"
+import { join } from "node:path"
 import type { DesktopWindowHost } from "@opencode/desktop/extension"
 import type { createDesktopBridge } from "@opencode/nexus-ui/desktop"
 import type { RendererDesktopTab } from "./desktop-tabs"
 import { nativeConfiguration } from "./nexus-native"
+import { createNexusBrowser } from "./nexus-browser"
 import type { ServiceConnection } from "@opencode/nexus-ui/desktop"
 
 const partition = "persist:desktop-tab-nexus-ui"
@@ -48,12 +50,22 @@ export function createNexusRenderer(
 
   const url = `${origin}/${tab.html}`
   const view = new WebContentsView({
-    webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: {
+      partition,
+      preload: join(host.preloadRoot, "nexus-browser.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
   })
   const contents = view.webContents
+  const root = new View()
+  root.addChildView(view)
+  const browser = createNexusBrowser(host, view, root, connection)
   const id = contents.id
   leases.add(id)
   contents.once("destroyed", () => {
+    browser.close()
     leases.delete(id)
     if (leases.size) return
     target.protocol.unhandle("oc")
@@ -76,5 +88,5 @@ export function createNexusRenderer(
       if (!contents.isDestroyed()) return contents.loadURL(url)
     })
     .catch((error) => host.log("Nexus renderer load failed", error))
-  return view
+  return { view, root, browser, url }
 }

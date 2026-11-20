@@ -36,6 +36,12 @@ Tab selection and retention are a pure machine; native views and load operations
 partitions share one restoration/listener lease while their views exist. The Nexus partition closes its loopback
 bridge when its final view closes, including when initialization finishes after the view was released.
 
+The Nexus tab hosts its own Browser pane. Its isolated preload exposes tab
+controls and the page's layout rectangle to the bundled Nexus renderer. Main
+attaches the existing native Browser engine to the dedicated OpenCode session
+configured in Nexus. The native page shares the Nexus tab's bounds and
+visibility and is released along with the tab.
+
 Its `environment` hook supplies `OPENCODE_CONFIG_DEFAULTS_DIR` for the bundled `thape-config` resources.
 The server loads these distribution defaults before standard user configuration. An inherited
 `OPENCODE_CONFIG_DIR` pointing to the bundled directory, or an identified OpenCode source package's
