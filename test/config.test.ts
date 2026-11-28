@@ -43,6 +43,7 @@ test("normalizes legacy and explicit tab types while keeping agent metadata inde
     },
     welcomeText: "# 7777\n\nWelcome",
     suggestedQuestions: ["One", "Two"],
+    localNexus: true,
     releaseWhenLostFocus: true,
   }
   const web = {
@@ -111,10 +112,12 @@ test.each([
   { type: "web", url: "https://example.com" },
   { type: "web", url: "invalid", partition: "site" },
   { type: "web", url: "https://example.com", partition: "site", devServerEnv: "DEV_URL" },
+  { type: "web", url: "https://example.com", partition: "site", localNexus: true },
   { type: "local" },
   { type: "local", html: "agent/index.html", devServerEnv: false },
   { type: "local", html: "agent/index.html", devHtml: 3 },
   { type: "local", html: "agent/index.html", localServer: true },
+  { type: "local", html: "agent/index.html", localNexus: "true" },
   { html: "agent/index.html", url: "https://example.com", partition: "site" },
   { type: "local", id: "opencode", html: "agent/index.html" },
   { id: "opencode", url: "https://example.com", partition: "site" },

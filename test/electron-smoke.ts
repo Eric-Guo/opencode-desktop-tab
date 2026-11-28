@@ -345,6 +345,7 @@ async function main() {
           title: "Nexus UI",
           label: "Nexus",
           html: "sigma-agents/nexus-ui.html",
+          localNexus: true,
           releaseWhenLostFocus: true,
         },
         {
@@ -549,7 +550,14 @@ async function main() {
         JSON.stringify({
           desktopTabs: [
             { id: "opencode", title: "OpenCode", label: "O" },
-            { id: "nexus-ui", title: "Nexus UI", label: "Nexus", html: "sigma-agents/nexus-ui.html", skipDisplay },
+            {
+              id: "nexus-ui",
+              title: "Nexus UI",
+              label: "Nexus",
+              html: "sigma-agents/nexus-ui.html",
+              localNexus: true,
+              skipDisplay,
+            },
           ],
         }),
       )

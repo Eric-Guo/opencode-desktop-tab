@@ -20,6 +20,7 @@ const Tab = Schema.Struct({
   releaseWhenLostFocus: Schema.optional(Schema.Boolean),
   systemControlColor: Schema.optional(Schema.NonEmptyString),
   localServer: Schema.optional(Schema.Boolean),
+  localNexus: Schema.optional(Schema.Boolean),
   url: Schema.optional(Schema.NonEmptyString),
   partition: Schema.optional(Schema.NonEmptyString),
   html: Schema.optional(Schema.NonEmptyString),
@@ -85,7 +86,8 @@ function parseDesktopTab(input: unknown, index: number, source: string) {
       value.html !== undefined ||
       value.devHtml !== undefined ||
       value.devServerEnv !== undefined ||
-      value.localServer !== undefined
+      value.localServer !== undefined ||
+      value.localNexus !== undefined
     )
       throw invalidTab(index, source)
     return { ...base, type: "primary" as const, id: "opencode" as const }
@@ -98,7 +100,8 @@ function parseDesktopTab(input: unknown, index: number, source: string) {
       value.partition === undefined ||
       value.html !== undefined ||
       value.devHtml !== undefined ||
-      value.devServerEnv !== undefined
+      value.devServerEnv !== undefined ||
+      value.localNexus !== undefined
     )
       throw invalidTab(index, source)
     return {
@@ -123,6 +126,7 @@ function parseDesktopTab(input: unknown, index: number, source: string) {
       html: value.html,
       ...(value.devHtml === undefined ? {} : { devHtml: value.devHtml }),
       ...(value.devServerEnv === undefined ? {} : { devServerEnv: value.devServerEnv }),
+      ...(value.localNexus === undefined ? {} : { localNexus: value.localNexus }),
     }
   }
   throw invalidTab(index, source)

@@ -152,7 +152,7 @@ function createExtension() {
           case "primary":
             return primary
           case "local": {
-            if (tab.id === "nexus-ui") {
+            if (tab.localNexus === true) {
               nexus = createNexusRenderer(host, tab, async () => {
                 if (host.connection) return host.connection()
                 if (!services) throw new Error("The OpenCode service is unavailable.")
@@ -197,7 +197,7 @@ function createExtension() {
       },
       changed(tab) {
         content.setVisible(tab.id === "opencode")
-        const showBrowser = tab.id === "nexus-ui"
+        const showBrowser = tab.type === "local" && tab.localNexus === true
 
         nexus?.root.setVisible(showBrowser)
         host.setControlColor(tab.systemControlColor)
@@ -219,7 +219,8 @@ function createExtension() {
           title: tab.title,
           label: tab.label,
           skipDisplay:
-            tab.skipDisplay || (tab.id === "nexus-ui" && !host.storage.get("plugin.sigmaagents", "nexus-native")),
+            tab.skipDisplay ||
+            (tab.type === "local" && tab.localNexus === true && !host.storage.get("plugin.sigmaagents", "nexus-native")),
         })),
         ssoConfigured: Boolean(process.env.THAPE_SSO_BEARER_API_KEY?.trim()),
         navigation: {
