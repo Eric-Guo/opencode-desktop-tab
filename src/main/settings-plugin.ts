@@ -6,7 +6,7 @@ import type { MainContext } from "@opencode/plugin/gui/main"
 import { Settings } from "../shared/settings"
 import type { SearchProvider } from "../shared/settings"
 import { pairNative } from "./nexus-native"
-import { electronHttp, serviceClient } from "./service-client"
+import { electronHttp, serviceClient, serviceEndpoint } from "./service-client"
 
 export function setup(ctx: MainContext, host: DesktopExtensionServices, changed: () => void) {
   const config = Semaphore.makeUnsafe(1)
@@ -16,14 +16,7 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, changed:
     const current = ctx.serverEndpoints.get("sidecar")
     if (current) return current
     const connection = yield* Effect.promise(() => host.connection())
-    return {
-      url: connection.url,
-      headers: Object.fromEntries(
-        connection.password
-          ? [["authorization", `Basic ${Buffer.from(`opencode:${connection.password}`).toString("base64")}`]]
-          : [],
-      ),
-    }
+    return serviceEndpoint(connection)
   })
   const run = <A, E>(effect: Effect.Effect<A, E, HttpClient.HttpClient>, signal: AbortSignal, mutation = false) =>
     Effect.runPromise(effect.pipe(electronHttp, Effect.timeout(mutation ? "60 seconds" : "30 seconds")), { signal })

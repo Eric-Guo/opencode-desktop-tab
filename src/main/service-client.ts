@@ -1,7 +1,20 @@
+import type { DesktopExtensionServices } from "@opencode/desktop/extension"
+import type { ServerEndpoint } from "@opencode/plugin/gui/main"
 import { net } from "electron"
 import { Effect } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { OpenCode } from "@opencode/client/effect"
+
+export function serviceEndpoint(
+  connection: Awaited<ReturnType<DesktopExtensionServices["connection"]>>,
+): Pick<ServerEndpoint, "url" | "headers"> {
+  return {
+    url: connection.url,
+    headers: connection.password
+      ? { authorization: "Basic " + Buffer.from("opencode:" + connection.password).toString("base64") }
+      : {},
+  }
+}
 
 /** Resolve the endpoint at the call site: a reconnect replaces its credentials. */
 export const serviceClient = Effect.fn("DesktopTab.serviceClient")(function* (endpoint: {

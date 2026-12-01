@@ -119,6 +119,7 @@ async function main() {
   const unpaired = { state: "unpaired", origin: "", model: "", directory: "", workspace: "" }
   let nexus = unpaired
   const nexusBrowser = nexusBrowserFixture(directory)
+  let holdDiscovery: ((response: ServerResponse) => void) | undefined
   const server = createServer(async (request, response) => {
     response.setHeader("access-control-allow-origin", "*")
     response.setHeader("access-control-allow-headers", "*")
@@ -126,6 +127,7 @@ async function main() {
       response.writeHead(204).end()
       return
     }
+    if (holdDiscovery && request.url === "/api/experimental/nexus/extensions") return holdDiscovery(response)
     if (await nexusBrowser.handle(request, response)) return
     if (request.url?.startsWith("/api/experimental/nexus/")) {
       if (request.headers.authorization !== "Basic " + Buffer.from("opencode:fixture-password").toString("base64"))
@@ -1773,6 +1775,14 @@ async function main() {
       },
     })
     assert(stopped)
+    const discoveries: ServerResponse[] = []
+    holdDiscovery = (response) => {
+      discoveries.push(response)
+    }
+    await retained.executeJavaScript(
+      "void Promise.all([window.nexusBrowser.refresh(), window.nexusBrowser.refresh()]); window.nexusBrowser.layout(null)",
+    )
+    await until(async () => discoveries.length > 0, "discovery pending before the retained tab closes")
     const closed = Promise.all(
       [...first.contents, ...second.contents]
         .filter((contents) => !contents.isDestroyed())
@@ -1784,6 +1794,8 @@ async function main() {
     assert(first.shell.primary.isDestroyed())
     assert(local.isDestroyed())
     assert(retained.isDestroyed())
+    await until(async () => discoveries.every((response) => response.destroyed), "closing the tab cancels discovery")
+    assert.equal(discoveries.length, 1)
     assert(!first.win.contentView.children.includes(retainedRoot))
     assert(first.bar.isDestroyed())
     first.win.destroy()

@@ -1,41 +1,45 @@
 import type { View, WebContentsView } from "electron"
-import { OpenCode } from "@opencode/client/promise"
 import type { Browser, createBrowserPane } from "@opencode/gui-plugins/browser/desktop"
 import type { Embed, ServerEndpoint } from "@opencode/plugin/gui/main"
-import type { DesktopWindowHost } from "@opencode/desktop/extension"
-import type { BrowserPaneAction, BrowserPaneBounds, BrowserPaneState } from "@opencode/nexus-ui/browser-pane"
-import { Option, Schema } from "effect"
+import type { DesktopExtensionServices, DesktopWindowHost } from "@opencode/desktop/extension"
+import type { BrowserPaneAction, BrowserPaneBounds } from "@opencode/nexus-ui/browser-pane"
+import { Effect, Option, Schema } from "effect"
+import { attachment, initialState, ready, snapshot, transition } from "./nexus-browser-machine"
+import type { Event } from "./nexus-browser-machine"
+import { electronHttp, serviceClient, serviceEndpoint } from "./service-client"
 
 const STORAGE = "opencode.nexus-browser"
-type State = Omit<BrowserPaneState, "tabs" | "focusedTabID"> & Browser.State
 
 export function createNexusBrowser(
   host: Pick<DesktopWindowHost, "window" | "storage" | "log">,
   renderer: WebContentsView,
   root: View,
-  connection: () => Promise<{ url: string; password: string | null }>,
+  connection: DesktopExtensionServices["connection"],
 ) {
   const contents = renderer.webContents
   const embeds = new Map<string, { show(): void }>()
   const pages = new Map<string, string>()
-  let state: State = { status: "inactive", tabs: [], focusedTabID: null, reveal: 0 }
-  let active:
-    | {
-        pane: ReturnType<typeof createBrowserPane>
-        endpoint: ServerEndpoint
-        binding: string
-        session: string
-        load?: string
-      }
-    | undefined
-  let pending: Promise<void> | undefined
+  const lifetime = new AbortController()
+  let state = initialState()
+  let pane: ReturnType<typeof createBrowserPane> | undefined
+  let refreshWork = Promise.resolve()
+  let loading: string | undefined
   let bounds: BrowserPaneBounds = null
   let visible = false
-  let closed = false
 
-  const emit = (patch: Partial<State> = {}) => {
-    state = { ...state, ...patch }
-    if (!contents.isDestroyed()) contents.send("nexus-browser-state", state)
+  function publish() {
+    const value = snapshot(state)
+    if (value && !contents.isDestroyed()) contents.send("nexus-browser-state", value)
+  }
+
+  function dispatch(event: Event) {
+    const next = transition(state, event)
+    const changed = next.phase !== state.phase || next.reveal !== state.reveal
+    state = next
+    if (changed) {
+      publish()
+      updateViews()
+    }
   }
 
   function updateViews() {
@@ -43,20 +47,18 @@ export function createNexusBrowser(
   }
 
   function loadFocused() {
-    const attachment = active
-    const tabID = state.focusedTabID
+    const current = ready(state)
+    if (!pane || !visible || !bounds || !current) return
+    const tabID = current.inventory.focusedTabID
+    if (!tabID || loading === tabID || pages.has(tabID)) return
 
-    if (!attachment || !visible || !bounds || state.status !== "ready" || !tabID) return
-    if (attachment.load === tabID || pages.has(tabID)) return
-
-    attachment.load = tabID
-
+    loading = tabID
     try {
-      attachment.pane.load(host.window.id, attachment.binding, tabID)
+      pane.load(host.window.id, current.attachment.binding, tabID)
     } catch (error) {
       host.log("Could not load Nexus Browser tab", error)
     } finally {
-      delete attachment.load
+      loading = undefined
     }
   }
 
@@ -76,15 +78,8 @@ export function createNexusBrowser(
       const top = bounds ? Math.max(0, Math.round(bounds.y * scale)) : 0
       const right = bounds ? Math.min(viewport.width, Math.round((bounds.x + bounds.width) * scale)) : 0
       const bottom = bounds ? Math.min(viewport.height, Math.round((bounds.y + bounds.height) * scale)) : 0
-      const next =
-        !closed &&
-        visible &&
-        allowed &&
-        state.status === "ready" &&
-        !!state.focusedTabID &&
-        pages.get(state.focusedTabID) === id &&
-        right > left &&
-        bottom > top
+      const focused = ready(state)?.inventory.focusedTabID
+      const next = visible && allowed && !!focused && pages.get(focused) === id && right > left && bottom > top
 
       if (next) view.setBounds({ x: left, y: top, width: right - left, height: bottom - top })
       if (next === shown) return
@@ -119,63 +114,34 @@ export function createNexusBrowser(
   }
 
   async function detach() {
-    const previous = active
-    active = undefined
+    const previous = pane
+    pane = undefined
     pages.clear()
-    emit({ tabs: [], focusedTabID: null })
-    updateViews()
-    await previous?.pane.dispose()
+    await previous?.dispose()
   }
 
-  async function connect() {
-    const service = await connection()
+  async function connect(attempt: string) {
+    const result = await Effect.runPromise(discover(connection).pipe(electronHttp, Effect.timeout("8 seconds")), {
+      signal: lifetime.signal,
+    })
+    const before = state.phase
+    dispatch({ type: "discovered", attempt, ...result })
+    if (state.phase === before) return
 
-    if (closed) return
-    if (!service.password) throw new Error("The local OpenCode service is unavailable.")
-
-    const headers = { authorization: "Basic " + Buffer.from("opencode:" + service.password).toString("base64") }
-    const client = OpenCode.make({ baseUrl: service.url, headers })
-    const settings = (await client.experimental.nexus.extensions({ signal: AbortSignal.timeout(8000) })).find(
-      (row) => row.id === "nexus.browser",
-    )
-
-    if (closed) return
-    const session = settings?.configuration.desktop_session
-    const sameService =
-      active?.endpoint.url === service.url && active.endpoint.headers.authorization === headers.authorization
-
-    if (settings?.ready && settings.restart_required) {
-      if (sameService && state.status === "ready") {
-        emit()
-        return
-      }
-      await detach()
-      emit({ status: "restart" })
-      return
-    }
-    if (!settings?.ready || settings.configuration.backend !== "desktop" || typeof session !== "string") {
-      await detach()
-      emit({ status: "inactive" })
-      return
-    }
-    if (sameService && active?.session === session && state.status === "ready") {
-      emit()
-      return
-    }
-
-    emit({ status: "connecting" })
     await detach()
+    const target = attachment(state)
+    if (target?.binding !== attempt) return
     const { createBrowserPane, createRefs, StoredBrowser } = await import("@opencode/gui-plugins/browser/desktop")
+    if (attachment(state)?.binding !== attempt) return
 
-    if (closed) return
-    const endpoint: ServerEndpoint = { url: service.url, headers, id: "sidecar", sameMachine: false }
+    const endpoint = target.endpoint
     const ref = createRefs({
       get value() {
         return Number(host.storage.get(STORAGE, "refs")) || 0
       },
       set: (value) => host.storage.set(STORAGE, "refs", String(value)),
     })
-    const pane = createBrowserPane({
+    pane = createBrowserPane({
       windows: { get: (id) => (host.window.id === id ? host.window : undefined), contents: () => contents },
       serverEndpoints: { get: (id) => (id === endpoint.id ? endpoint : undefined) },
       restore: {
@@ -195,64 +161,58 @@ export function createNexusBrowser(
       embeds: { create: createEmbed },
       toolbar: false,
       emit(_, { binding, event }) {
-        if (closed || active?.binding !== binding) return
+        if (attachment(state)?.binding !== binding) return
 
-        if (event.type === "embed") pages.set(event.tabID, event.embed)
-        if (event.type === "focus") emit({ reveal: state.reveal + 1 })
-        if (event.type === "state") {
-          // A closed binding can still report its saved tab inventory.
-          if (
-            !event.state ||
-            event.error === "browser.pane.registration.closed" ||
-            event.error === "browser.pane.suspended"
-          ) {
-            const status = event.error === "browser.pane.replaced" ? "replaced" : "disconnected"
-            pages.clear()
-            emit({ status, tabs: [], focusedTabID: null })
-          } else {
-            const tabs = event.state.tabs
-            for (const id of pages.keys()) {
-              if (!tabs.some((tab) => tab.id === id)) pages.delete(id)
-            }
-            emit({ status: "ready", tabs, focusedTabID: event.state.focusedTabID })
-            loadFocused()
-          }
+        if (event.type === "embed") {
+          pages.set(event.tabID, event.embed)
+          updateViews()
         }
-        updateViews()
+        if (event.type === "focus") dispatch({ type: "focus", binding })
+        if (event.type !== "state") return
+
+        // A suspended binding can report the inventory it saved for a reconnect.
+        if (
+          !event.state ||
+          event.error === "browser.pane.registration.closed" ||
+          event.error === "browser.pane.suspended" ||
+          event.error === "browser.pane.replaced"
+        ) {
+          pages.clear()
+          dispatch({
+            type: "ended",
+            binding,
+            reason: event.error === "browser.pane.replaced" ? "replaced" : "disconnected",
+          })
+          return
+        }
+        const inventory = event.state
+        for (const id of pages.keys()) {
+          if (!inventory.tabs.some((tab) => tab.id === id)) pages.delete(id)
+        }
+        dispatch({ type: "inventory", binding, inventory })
+        loadFocused()
       },
     })
-    const binding = crypto.randomUUID()
-
-    active = { pane, endpoint, binding, session }
-    await pane.register(host.window.id, binding, { server: endpoint.id, session })
-  }
-
-  const close = () => {
-    if (closed) return
-
-    closed = true
-    visible = false
-    void detach().catch((error: Error) => host.log("Could not close Nexus Browser", error))
+    await pane.register(host.window.id, target.binding, { server: endpoint.id, session: target.session })
   }
 
   return {
     refresh() {
-      emit()
-      if (closed) return Promise.resolve()
-      if (pending) return pending
+      // A renderer subscribing after initial registration still needs the current snapshot.
+      publish()
+      const attempt = crypto.randomUUID()
+      dispatch({ type: "refresh", attempt })
+      if (state.attempt !== attempt) return refreshWork
 
-      pending = connect()
-        .catch(() => {
-          if (closed || state.status === "replaced") return
-
+      refreshWork = connect(attempt)
+        .catch(async () => {
+          if (state.attempt !== attempt) return
           host.log("Could not connect Nexus Browser")
-          emit({ status: "disconnected" })
-          updateViews()
+          dispatch({ type: "failed", attempt })
+          await detach()
         })
-        .finally(() => {
-          pending = undefined
-        })
-      return pending
+        .finally(() => dispatch({ type: "settled", attempt }))
+      return refreshWork
     },
     layout(rect: BrowserPaneBounds) {
       bounds = rect
@@ -265,14 +225,15 @@ export function createNexusBrowser(
       updateViews()
     },
     async command(action: BrowserPaneAction) {
-      if (!active || state.status !== "ready") throw new Error("Browser unavailable")
+      const current = ready(state)
+      if (!pane || !current) throw new Error("Browser unavailable")
 
       if (action.type === "open") {
-        await active.pane.command(host.window.id, active.binding, { type: "tabs.open" })
+        await pane.command(host.window.id, current.attachment.binding, { type: "tabs.open" })
         return
       }
 
-      const tabID = state.tabs.find((tab) => tab.id === action.tabID)?.id
+      const tabID = current.inventory.tabs.find((tab) => tab.id === action.tabID)?.id
       if (!tabID) throw new Error("Tab unavailable")
 
       const command: Browser.Action =
@@ -282,8 +243,32 @@ export function createNexusBrowser(
               type: action.type === "focus" ? "tabs.focus" : action.type === "close" ? "tabs.close" : action.type,
               tabID,
             }
-      await active.pane.command(host.window.id, active.binding, command)
+      await pane.command(host.window.id, current.attachment.binding, command)
     },
-    close,
+    close() {
+      dispatch({ type: "close" })
+      lifetime.abort()
+      void detach().catch((error: Error) => host.log("Could not close Nexus Browser", error))
+    },
   }
 }
+
+const discover = Effect.fn("DesktopTab.discoverBrowser")(function* (
+  connection: DesktopExtensionServices["connection"],
+) {
+  const service = yield* Effect.promise(connection)
+  if (!service.password) return yield* Effect.fail(new Error("The local OpenCode service is unavailable."))
+
+  const endpoint: ServerEndpoint = {
+    id: "sidecar",
+    sameMachine: false,
+    ...serviceEndpoint(service),
+  }
+  const client = yield* serviceClient(endpoint)
+  const settings = (yield* client.experimental.nexus.extensions()).find((row) => row.id === "nexus.browser")
+  const session = settings?.configuration.desktop_session
+  if (settings?.ready && settings.restart_required) return { endpoint, result: { mode: "restart" as const } }
+  if (settings?.ready && settings.configuration.backend === "desktop" && typeof session === "string")
+    return { endpoint, result: { mode: "desktop" as const, session } }
+  return { endpoint, result: { mode: "inactive" as const } }
+})
