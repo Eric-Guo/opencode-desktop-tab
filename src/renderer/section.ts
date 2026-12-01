@@ -1,8 +1,7 @@
-import { createSignal, onCleanup, onMount } from "solid-js"
-import { createKeyed, usePlugin } from "@opencode/plugin/gui"
+import { createSignal, onCleanup } from "solid-js"
 import type { IpcClient } from "@opencode/plugin/gui"
 import { Settings } from "../shared/settings"
-import type definition from "../shared/plugin"
+import { useSettingsPage } from "./settings-page"
 import { available, busy, initialState, transition, unavailable } from "./request-machine"
 import type { Event } from "./request-machine"
 
@@ -15,13 +14,12 @@ export class SettingsFailure extends Error {
 
 /** One owner for reads, writes and invalidations; editable drafts belong to the section. */
 export function createSettingsSection<T, Input>(input: {
-  section: "search" | "image" | "proxy" | "nexus"
+  section: typeof Settings.spec.events.changed.Type
   read(api: IpcClient<typeof Settings.spec>, signal: AbortSignal): Promise<T>
   write(api: IpcClient<typeof Settings.spec>, value: Input, signal: AbortSignal): Promise<T>
   apply(value: T, saved: boolean): void
 }) {
-  const ctx = usePlugin<typeof definition>()
-  const api = ctx.main(Settings)
+  const page = useSettingsPage()
   const [state, setState] = createSignal(initialState<T>())
   const controllers = new Map<number, AbortController>()
   const dispatch = (event: Event<T, Input>) => {
@@ -37,9 +35,9 @@ export function createSettingsSection<T, Input>(input: {
 
       const controller = new AbortController()
       controllers.set(command.attempt, controller)
-      const signal = AbortSignal.any([ctx.signal, controller.signal])
+      const signal = AbortSignal.any([page.signal, controller.signal])
       void Promise.try(() =>
-        command.type === "read" ? input.read(api, signal) : input.write(api, command.input, signal),
+        command.type === "read" ? input.read(page.api, signal) : input.write(page.api, command.input, signal),
       )
         .then(
           (value) => dispatch({ type: "succeeded", attempt: command.attempt, value }),
@@ -54,50 +52,8 @@ export function createSettingsSection<T, Input>(input: {
     })
   }
   const refresh = () => dispatch({ type: "refresh" })
-  // Provider generations own subscriptions and requests, while the form and its draft stay mounted.
-  const live = ctx.use(Settings)
-  createKeyed(
-    live,
-    (active) => {
-      active.on("changed", (section) => {
-        if (section === input.section) refresh()
-      })
-      dispatch({ type: "activated" })
-      onCleanup(() => dispatch({ type: "suspended" }))
-    },
-    {
-      otherwise: () => {
-        const current = live()
-        dispatch({ type: "suspended", reason: current.status === "inactive" ? current.reason : "pending" })
-      },
-    },
-  )
-  createKeyed(
-    () =>
-      ctx.servers
-        .list()
-        .map((id) => ctx.servers.get(id))
-        .find((server) => server?.builtin && server.connected),
-    (server) => {
-      refresh()
-      onCleanup(
-        server.data.listen(({ details }) => {
-          if (
-            details.type === "config.updated" ||
-            details.type === "server.connected" ||
-            (input.section === "search" && details.type === "websearch.updated") ||
-            (input.section === "image" && details.type === "model.updated")
-          )
-            refresh()
-        }),
-      )
-    },
-  )
-  onMount(() => window.addEventListener("focus", refresh))
-  onCleanup(() => {
-    window.removeEventListener("focus", refresh)
-    dispatch({ type: "disposed" })
-  })
+  page.subscribe(input.section, dispatch)
+  onCleanup(() => dispatch({ type: "disposed" }))
 
   return {
     state,

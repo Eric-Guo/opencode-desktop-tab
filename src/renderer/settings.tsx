@@ -4,19 +4,23 @@ import SearchSettingsSection from "./search-settings"
 import ImageSettingsSection from "./image-settings"
 import ProxySettingsSection from "./proxy-settings"
 import NativeNexusSettings from "./nexus-native"
+import { createSettingsPage, SettingsPageContext } from "./settings-page"
 
 export default function SigmaSettings() {
   const ctx = usePlugin<typeof definition>()
   const ui = ctx.ui
+  const page = createSettingsPage()
 
   return (
-    <div class="sigma-settings">
-      <ui.SettingsLayout title={ctx.t("sigmaSettings")}>
-        <SearchSettingsSection />
-        <ImageSettingsSection />
-        <ProxySettingsSection />
-        <NativeNexusSettings />
-      </ui.SettingsLayout>
-    </div>
+    <SettingsPageContext.Provider value={page}>
+      <div class="sigma-settings">
+        <ui.SettingsLayout title={ctx.t("sigmaSettings")}>
+          <SearchSettingsSection />
+          <ImageSettingsSection />
+          <ProxySettingsSection />
+          <NativeNexusSettings />
+        </ui.SettingsLayout>
+      </div>
+    </SettingsPageContext.Provider>
   )
 }

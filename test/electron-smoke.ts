@@ -7,6 +7,7 @@ import { Config } from "@opencode/schema/config"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { app, BrowserWindow, WebContentsView, ipcMain, Menu, dialog, nativeImage, webContents, session } from "electron"
+import type { MainContext } from "@opencode/plugin/gui/main"
 import type { BaseWindow, ContextMenuParams, MessageBoxOptions, SaveDialogOptions, WebContents } from "electron"
 import { join } from "node:path"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
@@ -392,11 +393,25 @@ async function main() {
     proxy: proxyHost as DesktopProxyHost | undefined,
   }
   const subscriptions = new Map<string, Set<number>>()
+  const fixtureWindows = new Set<BrowserWindow>()
   const pluginOptions = {
     appState: initialState,
     db: database.db,
     state: storage,
-    entries: extension.plugins!(settingsHost),
+    entries: extension.plugins!(settingsHost).map((entry) => ({
+      ...entry,
+      async mainEntry() {
+        const main = await entry.mainEntry!()
+        return {
+          default(ctx: never) {
+            // These real Electron windows are created by the fixture outside the desktop registry.
+            const context: MainContext = ctx
+            context.windows.list = () => Array.from(fixtureWindows)
+            return main.default(ctx)
+          },
+        }
+      },
+    })),
     cli: { version: "fixture", command: [process.execPath], development: true },
     subscriptions,
     servers: new Map(),
@@ -412,8 +427,16 @@ async function main() {
   )
   assert.throws(() => createHost({ ...pluginOptions, entries: [{ id: "ssh" }] }), /Duplicate bundled plugin ID/)
   const pluginHost = createHost(pluginOptions)
+  const settingsCalls: { window: number; method: string }[] = []
+  const observedHost: typeof pluginHost = {
+    ...pluginHost,
+    call(request, caller) {
+      if (request.ipc === "sigmaagents.settings") settingsCalls.push({ window: caller.window, method: request.method })
+      return pluginHost.call(request, caller)
+    },
+  }
   const rendererBridge = await rendererFixture(origin, storage, {
-    host: async () => pluginHost,
+    host: async () => observedHost,
     loaded: () => pluginHost,
     start: Effect.void,
     subscribe(ipc, window) {
@@ -438,6 +461,8 @@ async function main() {
       ...(process.platform === "darwin" ? { titleBarStyle: "hidden", trafficLightPosition: { x: 14, y: 14 } } : {}),
       webPreferences: { backgroundThrottling: false },
     })
+    fixtureWindows.add(win)
+    win.once("closed", () => fixtureWindows.delete(win))
     const contents: WebContents[] = []
     const preloadErrors: string[] = []
     function track(value: WebContents) {
@@ -877,16 +902,58 @@ async function main() {
     await settings.executeJavaScript(
       "[...document.querySelectorAll('[role=option]')].find(item => item.textContent.includes('detailed')).click()",
     )
-    // A catalog refresh must preserve the unsaved model choice.
-    streams.forEach((stream) =>
-      stream.write(
-        `data: ${JSON.stringify({ id: "evt_image_updated", type: "model.updated", location: { directory }, data: {} })}\n\n`,
-      ),
-    )
-    await until(
-      () => settings.executeJavaScript("!document.querySelector('#image-save').disabled"),
-      "unsaved image choice retained",
-    )
+    // This page has already closed and reopened. Each live section should receive the event once.
+    const methodsSince = (index: number) =>
+      settingsCalls
+        .slice(index)
+        .filter((call) => call.window === first.win.id)
+        .map((call) => call.method)
+    for (const [type, expected] of [
+      ["config.updated", ["get", "getImage"]],
+      ["model.updated", ["getImage"]],
+      ["websearch.updated", ["get"]],
+    ] as const) {
+      const start = settingsCalls.length
+      streams.forEach((stream) =>
+        stream.write(`data: ${JSON.stringify({ id: "evt_" + type, type, location: { directory }, data: {} })}\n\n`),
+      )
+      await until(
+        async () => expected.every((method) => methodsSince(start).includes(method)),
+        type + " reaches its settings forms",
+      )
+      await until(
+        () =>
+          settings.executeJavaScript(
+            "!document.querySelector('#image-save').disabled && !document.querySelector('#retry').disabled",
+          ),
+        type + " retains the unsaved image choice",
+      )
+      assert.deepEqual(methodsSince(start).sort(), expected)
+    }
+
+    const peer = create("settings-writer", "local-two/index.html")
+    try {
+      await loaded(peer.shell.primary)
+      const index = settingsCalls.length
+      await peer.shell.primary.executeJavaScript(
+        "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'setProxy',input:{mode:'direct'}})",
+      )
+      await until(
+        () => settings.executeJavaScript("document.querySelector('#proxy-mode')?.textContent.includes('Direct')"),
+        "peer proxy save refreshes the open form",
+      )
+      assert.deepEqual(methodsSince(index), ["getProxy"])
+      await peer.shell.primary.executeJavaScript(
+        "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'setProxy',input:{mode:'default'}})",
+      )
+      await until(
+        () => settings.executeJavaScript("!document.querySelector('#proxy-mode')?.textContent.includes('Direct')"),
+        "peer proxy reset",
+      )
+    } finally {
+      await peer.dispose()
+    }
+
     await settings.executeJavaScript("document.querySelector('#image-save').click()")
     await until(
       () =>
