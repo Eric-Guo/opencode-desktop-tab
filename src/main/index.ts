@@ -139,71 +139,82 @@ function createExtension() {
     const content = new View()
     content.addChildView(primary)
     win.contentView.addChildView(content)
-    configureContextMenu(primary, host)
     const namespace = `opencode.desktop-tabs.${host.id.replace(/[^a-zA-Z0-9._-]/g, "-")}.dat`
-    const pageLoads = new Map<number, ReturnType<typeof trackPageLoad>>()
-    let nexus: ReturnType<typeof createNexusRenderer> | undefined
 
-    pageLoads.set(primary.webContents.id, trackPageLoad(primary.webContents, sendState))
+    function tabHandle(
+      view: WebContentsView,
+      root: View = view,
+      browser?: ReturnType<typeof createNexusRenderer>["browser"],
+    ) {
+      const contents = view.webContents
+      const pageLoad = trackPageLoad(contents, sendState)
+      configureContextMenu(view, host)
+      contents.on("did-navigate", sendState)
+      contents.on("did-navigate-in-page", sendState)
+
+      return {
+        root,
+        webContents: contents,
+        pageLoad,
+        setVisible(visible: boolean) {
+          root.setVisible(visible)
+          if (root !== view) view.setVisible(visible)
+          browser?.visible(visible)
+        },
+        setBounds(bounds: Electron.Rectangle) {
+          root.setBounds(bounds)
+          if (root !== view) view.setBounds({ ...bounds, x: 0, y: 0 })
+        },
+        release() {
+          contents.off("did-navigate", sendState)
+          contents.off("did-navigate-in-page", sendState)
+          if (!win.isDestroyed()) win.contentView.removeChildView(root)
+          browser?.close()
+          if (!contents.isDestroyed()) contents.close({ waitForBeforeUnload: false })
+        },
+      }
+    }
+
+    const primaryTab = tabHandle(primary, content)
     const controller = createTabController(tabs, {
-      primary,
+      primary: primaryTab,
       create(tab) {
         switch (tab.type) {
           case "primary":
-            return primary
+            return primaryTab
           case "local": {
             if (tab.localNexus === true) {
-              nexus = createNexusRenderer(host, tab, async () => {
+              const nexus = createNexusRenderer(host, tab, async () => {
                 if (host.connection) return host.connection()
                 if (!services) throw new Error("The OpenCode service is unavailable.")
                 return services.connection()
               })
               register(nexus.view.webContents, { role: "nexus", nexus })
-              return nexus.view
+              return tabHandle(nexus.view, nexus.root, nexus.browser)
             }
 
             const view = host.createRenderer(localRendererOptions(tab, process.env))
             register(view.webContents, { role: "renderer", initialization: initialization(tab) })
-            return view
+            return tabHandle(view)
           }
           case "web":
-            return createSite(
-              host,
-              tab,
-              host.storage.get(namespace, tab.id),
-              (url) => host.storage.set(namespace, tab.id, url),
-              (contents) => register(contents, { role: "site", tab, initialization: initialization(tab) }),
+            return tabHandle(
+              createSite(
+                host,
+                tab,
+                host.storage.get(namespace, tab.id),
+                (url) => host.storage.set(namespace, tab.id, url),
+                (contents) => register(contents, { role: "site", tab, initialization: initialization(tab) }),
+              ),
             )
         }
       },
-      attach(view) {
-        pageLoads.set(view.webContents.id, trackPageLoad(view.webContents, sendState))
-        configureContextMenu(view, host)
-        host.window.contentView.addChildView(nexus?.view === view ? nexus.root : view)
-        view.webContents.on("did-navigate", sendState)
-        view.webContents.on("did-navigate-in-page", sendState)
-      },
-      release(view) {
-        pageLoads.delete(view.webContents.id)
-        const browser = nexus?.view === view ? nexus : undefined
-
-        if (!host.window.isDestroyed())
-          host.window.contentView.removeChildView(view === primary ? content : (browser?.root ?? view))
-        if (browser) {
-          browser.browser.close()
-          nexus = undefined
-        }
-        if (!view.webContents.isDestroyed()) view.webContents.close({ waitForBeforeUnload: false })
-      },
+      attach: (tab) => win.contentView.addChildView(tab.root),
+      release: (tab) => tab.release(),
       changed(tab) {
-        content.setVisible(tab.id === "opencode")
-        const showBrowser = tab.type === "local" && tab.localNexus === true
-
-        nexus?.root.setVisible(showBrowser)
         host.setControlColor(tab.systemControlColor)
         win.contentView.addChildView(bar)
         layout()
-        nexus?.browser.visible(showBrowser)
         sendState()
         controller.active().webContents.focus()
       },
@@ -224,7 +235,7 @@ function createExtension() {
         })),
         ssoConfigured: Boolean(process.env.THAPE_SSO_BEARER_API_KEY?.trim()),
         navigation: {
-          load: pageLoads.get(controller.active().webContents.id)?.() ?? "ready",
+          load: controller.active().pageLoad(),
           canGoBack: navigation().canGoBack(),
           canGoForward: navigation().canGoForward(),
         },
@@ -235,16 +246,8 @@ function createExtension() {
       const bounds = win.getContentBounds()
       const width = Math.min(80, bounds.width)
       bar.setBounds({ x: 0, y: 0, width, height: bounds.height })
-      content.setBounds({ x: width, y: 0, width: Math.max(0, bounds.width - width), height: bounds.height })
-      nexus?.root.setBounds({ x: width, y: 0, width: Math.max(0, bounds.width - width), height: bounds.height })
-      controller.views().forEach((view) =>
-        view.setBounds({
-          x: view === primary || view === nexus?.view ? 0 : width,
-          y: 0,
-          width: Math.max(0, bounds.width - width),
-          height: bounds.height,
-        }),
-      )
+      const area = { x: width, y: 0, width: Math.max(0, bounds.width - width), height: bounds.height }
+      controller.views().forEach((tab) => tab.setBounds(area))
     }
     register(bar.webContents, {
       role: "bar",
@@ -265,8 +268,6 @@ function createExtension() {
     })
     const stopPresentation = host.presentation?.subscribe(sendState)
     refresh.add(sendState)
-    primary.webContents.on("did-navigate", sendState)
-    primary.webContents.on("did-navigate-in-page", sendState)
     win.on("resize", layout)
     controller.select("opencode")
     return {

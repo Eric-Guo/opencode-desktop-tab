@@ -350,6 +350,15 @@ async function main() {
         },
         {
           type: "local",
+          id: "nexus-retained",
+          title: "Retained Nexus",
+          label: "N",
+          html: "local-two/index.html",
+          localNexus: true,
+          skipDisplay: true,
+        },
+        {
+          type: "local",
           id: "local-two",
           title: "Local Two",
           label: "Two",
@@ -1555,6 +1564,14 @@ async function main() {
         },
       })})`,
     )
+    await first.bar.executeJavaScript("window.desktopTabs.select('nexus-retained')")
+    const retained = first.shell.active()
+    await loaded(retained)
+    const retainedRoot = first.win.contentView.children.find((root) =>
+      root.children.some((view) => view instanceof WebContentsView && view.webContents === retained),
+    )
+    assert(retainedRoot)
+    assert(retainedRoot.getVisible())
     await first.bar.executeJavaScript("window.desktopTabs.select('nexus-ui')")
     const nexus = first.shell.active()
     await loaded(nexus)
@@ -1581,6 +1598,16 @@ async function main() {
     )
     assert(nexusRoot)
     assert(nexusRoot.getVisible())
+    assert.equal(retainedRoot.getVisible(), false)
+    const originalSize = first.win.getSize()
+    first.win.setSize(originalSize[0]! - 40, originalSize[1]! - 30)
+    await until(
+      async () => retainedRoot.getBounds().width === first.win.getContentBounds().width - 80,
+      "hidden Nexus root resized",
+    )
+    assert.deepEqual(nexusRoot.getBounds(), retainedRoot.getBounds())
+    await retained.executeJavaScript("window.nexusBrowser.layout(null)")
+    first.win.setSize(originalSize[0]!, originalSize[1]!)
     const page = await until(
       async () =>
         nexusRoot.children.find(
@@ -1646,6 +1673,10 @@ async function main() {
     assert.equal(nexus.isDestroyed(), false)
     assert.equal(await nexus.executeJavaScript("fetch('/api/7777/connection').then(response => response.status)"), 503)
     await nexus.executeJavaScript("localStorage.setItem('draft', 'Nexus draft')")
+    await first.bar.executeJavaScript("window.desktopTabs.select('nexus-retained')")
+    assert.equal(first.shell.active(), retained)
+    assert(retainedRoot.getVisible())
+    assert(!first.win.contentView.children.includes(nexusRoot))
     for (const id of ["7777", "plm-meeting"]) {
       await first.bar.executeJavaScript(`window.desktopTabs.select('${id}')`)
       await loaded(first.shell.active())
@@ -1752,6 +1783,8 @@ async function main() {
     await closed
     assert(first.shell.primary.isDestroyed())
     assert(local.isDestroyed())
+    assert(retained.isDestroyed())
+    assert(!first.win.contentView.children.includes(retainedRoot))
     assert(first.bar.isDestroyed())
     first.win.destroy()
     second.win.destroy()
