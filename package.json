@@ -20,7 +20,8 @@
     "@opencode/nexus-ui": "workspace:*",
     "@opencode/plugin": "workspace:*",
     "effect": "catalog:",
-    "@opencode/schema": "workspace:*"
+    "@opencode/schema": "workspace:*",
+    "@opencode/thape": "workspace:*"
   },
   "peerDependencies": {
     "@opencode/desktop": "^2.0.3",

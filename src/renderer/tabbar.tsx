@@ -3,22 +3,14 @@ import { createStore, reconcile } from "solid-js/store"
 import { Loader } from "@opencode/ui/loader"
 import { render } from "solid-js/web"
 import { railCopy } from "../shared/copy"
-import type { TabsState } from "../shared/schema"
+import type { RailAPI, TabsState } from "../shared/api"
 import { tabIcons } from "./tab-icons"
 import { railIcons } from "./rail-icons"
 import "./tabbar.css"
 
 declare global {
   interface Window {
-    desktopTabs: {
-      platform: string
-      select(id: string): Promise<void>
-      back(): Promise<void>
-      forward(): Promise<void>
-      reload(): Promise<void>
-      action(action: string): Promise<void>
-      subscribe(callback: (state: TabsState) => void): () => void
-    }
+    desktopTabs: RailAPI
   }
 }
 
