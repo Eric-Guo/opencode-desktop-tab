@@ -27,12 +27,8 @@ export default function SearchSettingsSection() {
   const available = () => section.available() && Boolean(section.value()?.providers.length)
   const message = () => {
     const state = section.state()
-    if (state.type === "waiting")
-      return state.reason === "pending"
-        ? "settingsUnavailable"
-        : state.reason === "failed"
-          ? "settingsFailed"
-          : "settingsDisabled"
+    const unavailable = section.unavailable()
+    if (unavailable) return unavailable
     if (state.type === "loading") return "searchLoading"
     if (state.type === "saving") return "searchSaving"
     if (state.type === "failed") return "searchFailed"

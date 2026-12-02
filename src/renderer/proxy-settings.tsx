@@ -54,12 +54,8 @@ export default function ProxySettingsSection() {
   )
   const message = () => {
     const state = section.state()
-    if (state.type === "waiting")
-      return state.reason === "pending"
-        ? "settingsUnavailable"
-        : state.reason === "failed"
-          ? "settingsFailed"
-          : "settingsDisabled"
+    const unavailable = section.unavailable()
+    if (unavailable) return unavailable
     if (state.type === "loading") return "proxyLoading"
     if (state.type === "saving") return "proxySaving"
     if (state.type === "failed") return state.reason === "invalid" ? "proxyInvalid" : "proxyFailed"

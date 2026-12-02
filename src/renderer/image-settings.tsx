@@ -34,12 +34,8 @@ export default function ImageSettingsSection() {
   })
   const message = () => {
     const state = section.state()
-    if (state.type === "waiting")
-      return state.reason === "pending"
-        ? "settingsUnavailable"
-        : state.reason === "failed"
-          ? "settingsFailed"
-          : "settingsDisabled"
+    const unavailable = section.unavailable()
+    if (unavailable) return unavailable
     if (state.type === "loading") return "imageLoading"
     if (state.type === "saving") return "imageSaving"
     if (state.type === "failed") return "imageFailed"
