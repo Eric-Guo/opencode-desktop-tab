@@ -50,6 +50,7 @@ export function createSettingsPage() {
               return refresh()
             case "config.updated":
               invalidate("search")
+              invalidate("fetch")
               invalidate("image")
               return
             case "websearch.updated":

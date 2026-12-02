@@ -31,6 +31,12 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
         keywords: "Kimi Exa Tavily Firecrawl Parallel TinyFish",
       },
       {
+        id: "sigma-fetch",
+        title: ctx.t("fetchTitle"),
+        description: ctx.t("fetchDescription"),
+        keywords: "webfetch Direct Kimi Exa Markdown HTML",
+      },
+      {
         id: "sigma-proxy",
         title: ctx.t("proxyTitle"),
         description: ctx.t("proxyDescription"),

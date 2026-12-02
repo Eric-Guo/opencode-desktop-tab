@@ -250,7 +250,7 @@ OpenCode, desktop-tab and thape-config revisions together.
 The **Nexus** section uses Electron safeStorage to encrypt the Human member token for the paired origin. The renderer receives connection status and the main-process bridge uses the token for Nexus requests. Disconnect revokes the service credential and removes the saved token.
 
 The sidebar settings control opens **SigmaAgents settings** inside OpenCode's original settings
-surface. The same page appears in the settings navigation and its search-provider and proxy sections
+surface. The same page appears in the settings navigation and its search, web fetch, and proxy sections
 are indexed by settings search. Other OpenCode settings remain available in the same surface.
 
 The build-time renderer extension contributes a GUI `SettingsPage` through the host's optional
@@ -259,11 +259,11 @@ and the app's theme and font roles. It remains bundled with the desktop distribu
 plugin configuration or installation is needed. Release this extension with a host that supports
 bundled renderer plugins. The base desktop remains unchanged when the extension is absent.
 
-The primary renderer's sandboxed preload exposes narrow search and proxy operations. Main accepts
+The primary renderer's sandboxed preload exposes narrow search, web fetch, and proxy operations. Main accepts
 these calls only from the registered primary renderer's top-level frame at its initial bundled URL;
 external tabs, other bundled agents, and navigated contents cannot save settings. Main uses the existing
 `websearch.providers`, `config.get`, and `experimental.config.update` APIs and returns only provider
-metadata and search selection/source. The IPC never accepts an arbitrary config patch, file path,
+metadata and settings values with their configuration sources. The IPC never accepts an arbitrary config patch, file path,
 or HTTP endpoint.
 
 Search choices patch `websearch.provider` in the standard user's `opencode.jsonc` (normally
@@ -273,9 +273,15 @@ default until the user chooses another provider. Project and managed configurati
 the user preference; the page shows the effective provider and its source for the global location.
 It does not infer the current project from an embedded agent's local state.
 
-The provider list reuses `WebSearch.Provider`; credentials are managed through OpenCode settings.
-Opening or saving this page does not call credential APIs or send a search.
-The existing Kimi-to-Exa request fallback remains in place. No DeepSeek search integration is added.
+The search provider list reuses `WebSearch.Provider`. A named provider's request failure reports that
+provider's error. The explicit `random` search mode retains its quota-based provider rotation.
+
+**Web fetch provider** saves an independent `experimental.webfetch.provider` preference. Direct
+fetches the original URL and is the default. Selecting Kimi or Exa sends Markdown requests to
+that service, including requests that omit the format. Explicit text and HTML requests use Direct.
+The page shows the effective provider and its configuration source. Hosted fetch errors identify
+the selected provider. Manage credentials in OpenCode settings. Opening and saving preferences
+only reads or updates configuration and provider metadata.
 Release the host, server, and extension changes together; a server without the expanded config
 patch and `target=user` support shows a retryable settings error.
 

@@ -1,6 +1,7 @@
 import { usePlugin } from "@opencode/plugin/gui"
 import type definition from "../shared/plugin"
 import SearchSettingsSection from "./search-settings"
+import FetchSettingsSection from "./fetch-settings"
 import ImageSettingsSection from "./image-settings"
 import ProxySettingsSection from "./proxy-settings"
 import NativeNexusSettings from "./nexus-native"
@@ -16,6 +17,7 @@ export default function SigmaSettings() {
       <div class="sigma-settings">
         <ui.SettingsLayout title={ctx.t("sigmaSettings")}>
           <SearchSettingsSection />
+          <FetchSettingsSection />
           <ImageSettingsSection />
           <ProxySettingsSection />
           <NativeNexusSettings />

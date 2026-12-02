@@ -2,6 +2,7 @@ import { app } from "electron"
 import type { HttpClient } from "effect/http"
 import { Effect, Semaphore } from "effect"
 import type { DesktopExtensionServices } from "@opencode/desktop/extension"
+import type { ConfigWebFetch } from "@opencode/schema/config/webfetch"
 import type { MainContext } from "@opencode/plugin/gui/main"
 import { Settings } from "../shared/settings"
 import type { SearchProvider } from "../shared/settings"
@@ -25,6 +26,11 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, paired: 
       const { searchSettings } = yield* Effect.promise(() => import("./settings"))
       return yield* searchSettings(yield* endpoint(), app.getPath("home"), provider)
     })
+  const webfetch = (provider?: ConfigWebFetch.Provider) =>
+    Effect.gen(function* () {
+      const { fetchSettings } = yield* Effect.promise(() => import("./settings"))
+      return yield* fetchSettings(yield* endpoint(), app.getPath("home"), provider)
+    })
   const image = (selection?: string | null) =>
     Effect.gen(function* () {
       const { imageSettings } = yield* Effect.promise(() => import("./settings"))
@@ -34,7 +40,7 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, paired: 
     const client = yield* serviceClient(yield* endpoint())
     return client.experimental.nexus
   })
-  const notify = (section: "search" | "image" | "proxy" | "nexus", origin: number) =>
+  const notify = (section: typeof Settings.spec.events.changed.Type, origin: number) =>
     Effect.sync(() => {
       ctx.windows
         .list()
@@ -46,6 +52,13 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, paired: 
     set: (selection, caller) =>
       run(
         config.withPermit(search(selection).pipe(Effect.tap(() => notify("search", caller.window)))),
+        ctx.signal,
+        true,
+      ),
+    getFetch: (_input, caller) => run(webfetch(), caller.signal),
+    setFetch: (selection, caller) =>
+      run(
+        config.withPermit(webfetch(selection).pipe(Effect.tap(() => notify("fetch", caller.window)))),
         ctx.signal,
         true,
       ),

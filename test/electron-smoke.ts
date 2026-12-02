@@ -84,6 +84,7 @@ async function main() {
   const userFile = join(directory, ".config/opencode/opencode.jsonc")
   let imageEmpty = false
   let imageFailure = false
+  let supportsWebfetch = true
   const imageChanges: (string | null)[] = []
   const streams = new Set<ServerResponse>()
   const imageModels = [
@@ -214,11 +215,19 @@ async function main() {
       for await (const chunk of request) chunks.push(Buffer.from(chunk))
       const body: unknown = JSON.parse(Buffer.concat(chunks).toString())
       const patch = Schema.decodeUnknownSync(Config.Patch)(body)
+      if (patch.experimental?.webfetch) {
+        const provider = patch.experimental.webfetch.provider
+        assert.deepEqual(body, { experimental: { webfetch: { provider } } })
+        if (supportsWebfetch)
+          configEntries.push({ type: "document", path: userFile, info: { experimental: { webfetch: { provider } } } })
+        response.writeHead(204).end()
+        return
+      }
       if (patch.experimental?.image_generate !== undefined) {
         assert.deepEqual(Object.keys(body as object), ["experimental"])
         const value = patch.experimental.image_generate
         configEntries.forEach((entry) => {
-          if (entry.type === "document" && entry.path === userFile) delete entry.info.experimental
+          if (entry.type === "document" && entry.path === userFile) delete entry.info.experimental?.image_generate
         })
         if (value !== null)
           configEntries.push({ type: "document", path: userFile, info: { experimental: { image_generate: value } } })
@@ -909,7 +918,7 @@ async function main() {
         .filter((call) => call.window === first.win.id)
         .map((call) => call.method)
     for (const [type, expected] of [
-      ["config.updated", ["get", "getImage"]],
+      ["config.updated", ["get", "getFetch", "getImage"]],
       ["model.updated", ["getImage"]],
       ["websearch.updated", ["get"]],
     ] as const) {
@@ -931,9 +940,78 @@ async function main() {
       assert.deepEqual(methodsSince(start).sort(), expected)
     }
 
+    assert.equal(await settings.executeJavaScript("document.querySelector('#fetch-effective').textContent"), "Direct")
+    await openSelect(settings, "#fetch-provider [data-component=select-v2]")
+    assert.deepEqual(
+      await settings.executeJavaScript(
+        "[...document.querySelectorAll('[role=option]')].map(option => option.textContent.trim())",
+      ),
+      ["Direct", "Kimi", "Exa"],
+    )
+    await settings.executeJavaScript(
+      "[...document.querySelectorAll('[role=option]')].find(option => option.textContent.trim() === 'Kimi').click()",
+    )
+    // An older config API can accept a patch while dropping a field it does not recognize.
+    supportsWebfetch = false
+    await settings.executeJavaScript("document.querySelector('#fetch-save').click()")
+    await until(
+      () =>
+        settings.executeJavaScript(
+          `document.querySelector('#fetch-status').textContent === ${JSON.stringify(copy.fetchFailed)}`,
+        ),
+      "unsupported config write reports failure",
+    )
+    supportsWebfetch = true
+    await settings.executeJavaScript("document.querySelector('#fetch-save').click()")
+    await until(
+      () =>
+        settings.executeJavaScript(
+          "document.querySelector('#fetch-effective').textContent === 'Kimi' && !document.querySelector('#fetch-retry').disabled",
+        ),
+      "saved fetch provider",
+    )
+    assert.equal(await settings.executeJavaScript("document.querySelector('#fetch-source').textContent"), userFile)
+    assert.equal(changes.length, 0)
+    configEntries.push({
+      type: "document",
+      path: join(directory, "overrides.json"),
+      info: { experimental: { webfetch: { provider: "direct" } } },
+    })
+    await settings.executeJavaScript("document.querySelector('#fetch-retry').click()")
+    await until(
+      () =>
+        settings.executeJavaScript(
+          `document.querySelector('#fetch-status').textContent === ${JSON.stringify(copy.searchOverridden)} && document.querySelector('#fetch-effective').textContent === 'Direct'`,
+        ),
+      "fetch provider override",
+    )
+    assert.equal(
+      await settings.executeJavaScript(
+        "document.querySelector('#fetch-provider [data-slot=select-v2-value-text]').textContent",
+      ),
+      "Kimi",
+    )
+    configEntries.pop()
+    await assert.rejects(
+      () =>
+        settings.executeJavaScript(
+          "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'setFetch',input:'tavily'})",
+        ),
+      /input/,
+    )
+
     const peer = create("settings-writer", "local-two/index.html")
     try {
       await loaded(peer.shell.primary)
+      const fetchStart = settingsCalls.length
+      await peer.shell.primary.executeJavaScript(
+        "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'setFetch',input:'exa'})",
+      )
+      await until(
+        () => settings.executeJavaScript("document.querySelector('#fetch-effective').textContent === 'Exa'"),
+        "peer fetch save refreshes the open form",
+      )
+      assert.deepEqual(methodsSince(fetchStart), ["getFetch"])
       const index = settingsCalls.length
       await peer.shell.primary.executeJavaScript(
         "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'setProxy',input:{mode:'direct'}})",
@@ -1080,7 +1158,8 @@ async function main() {
         ),
       "saved selection after removing fixture override",
     )
-    console.info("Electron fixture: settings saved")
+    assert.equal(await settings.executeJavaScript("document.querySelector('#fetch-effective').textContent"), "Exa")
+    console.info("Electron fixture: independent search and web fetch settings saved")
     first.win.show()
     await assert.rejects(
       () =>
@@ -1293,7 +1372,7 @@ async function main() {
         back: "返回应用",
         title: "SigmaAgents 设置",
         description: "选择全局搜索服务提供商。项目配置和托管配置可以覆盖此偏好设置。",
-        credentials: "请在 OpenCode 设置中管理搜索凭据。Kimi 搜索请求失败时可能会回退到 Exa。",
+        credentials: "请在 OpenCode 设置中管理搜索凭据。搜索失败时会显示所选提供商的错误。",
         labels: ["搜索服务提供商", "保存", "重试", "当前提供商", "用户配置", "生效配置"],
         loading: "正在加载搜索设置…",
         saving: "正在保存搜索设置…",
@@ -1311,7 +1390,7 @@ async function main() {
         description:
           "Choose the global search provider. Project and managed configuration can override this preference.",
         credentials:
-          "Manage search credentials in OpenCode settings. Kimi search may fall back to Exa when a request fails.",
+          "Manage search credentials in OpenCode settings. A failed search reports the selected provider’s error.",
         labels: [
           "Search provider",
           "Save",
@@ -1379,6 +1458,10 @@ async function main() {
       assert.equal(
         await settings.executeJavaScript("document.querySelector('label[for=nexus-native-token]').textContent"),
         language.locale === "zh" ? "此 Nexus 地址的人类成员令牌" : "Human member token for this Nexus URL",
+      )
+      assert.equal(
+        await settings.executeJavaScript("document.querySelector('#fetch-title').textContent"),
+        language.locale === "zh" ? "网页抓取提供商" : "Web fetch provider",
       )
       assert.deepEqual(
         await settings.executeJavaScript(
@@ -1503,7 +1586,7 @@ async function main() {
         assert.equal(await settings.executeJavaScript("document.documentElement.scrollWidth <= innerWidth"), true)
         assert.equal(
           await settings.executeJavaScript(
-            `["provider", "proxy-mode", "proxy-url", "proxy-bypass", "nexus-native-token", "nexus-native-origin", "file", "source", "nexus-native-directory"].every(id => {
+            `["provider", "fetch-provider", "fetch-file", "fetch-source", "proxy-mode", "proxy-url", "proxy-bypass", "nexus-native-token", "nexus-native-origin", "file", "source", "nexus-native-directory"].every(id => {
               const row = document.getElementById(id)?.closest('[data-component=settings-row]');
               return row && row.scrollWidth <= row.clientWidth;
             })`,
@@ -1512,7 +1595,7 @@ async function main() {
           "settings rows contain long paths and controls",
         )
 
-        for (const section of ["sigma-search", "sigma-proxy", "sigma-nexus"]) {
+        for (const section of ["sigma-search", "sigma-fetch", "sigma-proxy", "sigma-nexus"]) {
           await settings.executeJavaScript(
             `new Promise(resolve => {
               document.querySelector('[data-action=${section}]').closest('section').scrollIntoView({block: 'center', behavior: 'instant'});
@@ -1584,7 +1667,7 @@ async function main() {
     await loaded(local)
     assert(meeting.isDestroyed())
     assert.equal(await local.executeJavaScript("document.title"), "Local Two")
-    for (const method of ["get", "getImage", "setImage", "setProxy", "restart"])
+    for (const method of ["get", "getFetch", "setFetch", "getImage", "setImage", "setProxy", "restart"])
       await assert.rejects(
         () =>
           local.executeJavaScript(

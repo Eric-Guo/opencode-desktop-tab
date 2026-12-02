@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { ConfigWebFetch } from "@opencode/schema/config/webfetch"
 import { Ipc } from "@opencode/plugin/gui"
 
 export const SearchProvider = Schema.Literals(["searchkimi", "exa", "tavily", "firecrawl", "parallel", "tinyfish"])
@@ -14,6 +15,14 @@ export const SearchSettings = Schema.Struct({
   file: Schema.String,
 })
 export type SearchSettings = typeof SearchSettings.Type
+
+export const FetchSettings = Schema.Struct({
+  selection: ConfigWebFetch.Provider,
+  saved: Schema.NullOr(ConfigWebFetch.Provider),
+  source: Schema.NullOr(Schema.String),
+  file: Schema.String,
+})
+export type FetchSettings = typeof FetchSettings.Type
 
 export const ImageSettings = Schema.Struct({
   models: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
@@ -57,10 +66,12 @@ export type NativeStatus = typeof NativeStatus.Type
 
 export const Settings = Ipc.define({
   id: "sigmaagents.settings",
-  events: { changed: Schema.Literals(["search", "image", "proxy", "nexus"]) },
+  events: { changed: Schema.Literals(["search", "fetch", "image", "proxy", "nexus"]) },
   methods: {
     get: { output: SearchSettings },
     set: { input: SearchProvider, output: SearchSettings },
+    getFetch: { output: FetchSettings },
+    setFetch: { input: ConfigWebFetch.Provider, output: FetchSettings },
     getImage: { output: ImageSettings },
     setImage: { input: ImageSelection, output: ImageSettings },
     getProxy: { output: Schema.NullOr(ProxyStatus) },

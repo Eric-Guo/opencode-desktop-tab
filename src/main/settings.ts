@@ -1,6 +1,7 @@
 import { join } from "node:path"
 import { Effect, Option, Schema } from "effect"
 import { ConfigModel } from "@opencode/schema/config/model"
+import { ConfigWebFetch } from "@opencode/schema/config/webfetch"
 import { ConfigWebSearch } from "@opencode/schema/config/websearch"
 import { WebSearch } from "@opencode/client/effect"
 import { serviceClient } from "./service-client"
@@ -34,8 +35,6 @@ export const searchSettings = Effect.fn("DesktopTab.searchSettings")(function* (
       },
     ]
   })
-  const file = join(process.env.XDG_CONFIG_HOME || join(directory, ".config"), "opencode", "opencode.jsonc")
-  const effective = documents.at(-1)
 
   return {
     providers: data[0].data.flatMap((item) => {
@@ -43,11 +42,39 @@ export const searchSettings = Effect.fn("DesktopTab.searchSettings")(function* (
 
       return Option.isSome(id) ? [{ id: id.value, name: item.name }] : []
     }),
-    selection: effective?.selection ?? null,
-    saved: documents.findLast((entry) => entry.path === file)?.selection ?? null,
-    source: effective ? (effective.path ?? "OPENCODE_CONFIG_CONTENT") : null,
-    file,
+    ...settingsLocation(directory, documents),
   }
+})
+
+export const fetchSettings = Effect.fn("DesktopTab.fetchSettings")(function* (
+  endpoint: { url: string; headers: Readonly<Record<string, string>> },
+  directory: string,
+  provider?: ConfigWebFetch.Provider,
+) {
+  const client = yield* serviceClient(endpoint)
+  const location = { directory }
+
+  if (provider !== undefined)
+    yield* client.experimental.config.update({
+      location,
+      target: "user",
+      experimental: { webfetch: new ConfigWebFetch.Info({ provider }) },
+    })
+
+  const entries = yield* client.config.get({ location })
+  const settings = settingsLocation(
+    directory,
+    entries.flatMap((entry) =>
+      entry.type === "document" && entry.info.experimental?.webfetch
+        ? [{ path: entry.path, selection: entry.info.experimental.webfetch.provider }]
+        : [],
+    ),
+  )
+
+  if (provider !== undefined && settings.saved !== provider)
+    return yield* Effect.fail(new Error("The OpenCode service did not save the web fetch provider"))
+
+  return { ...settings, selection: settings.selection ?? "direct" }
 })
 
 export const imageSettings = Effect.fn("DesktopTab.imageSettings")(function* (
@@ -84,8 +111,6 @@ export const imageSettings = Effect.fn("DesktopTab.imageSettings")(function* (
       },
     ]
   })
-  const file = join(process.env.XDG_CONFIG_HOME || join(directory, ".config"), "opencode", "opencode.jsonc")
-  const effective = documents.at(-1)
   return {
     models: data[0].data.flatMap((model) => [
       { id: `${model.providerID}/${model.id}`, name: `${model.name} (${model.providerID}/${model.id})` },
@@ -94,9 +119,21 @@ export const imageSettings = Effect.fn("DesktopTab.imageSettings")(function* (
         name: `${model.name} — ${variant.id} (${model.providerID})`,
       })),
     ]),
+    ...settingsLocation(directory, documents),
+  }
+})
+
+function settingsLocation<T extends string | false | null>(
+  directory: string,
+  documents: readonly { path?: string; selection: T }[],
+) {
+  const file = join(process.env.XDG_CONFIG_HOME || join(directory, ".config"), "opencode", "opencode.jsonc")
+  const effective = documents.at(-1)
+
+  return {
     selection: effective?.selection ?? null,
     saved: documents.findLast((entry) => entry.path === file)?.selection ?? null,
     source: effective ? (effective.path ?? "OPENCODE_CONFIG_CONTENT") : null,
     file,
   }
-})
+}
