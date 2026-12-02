@@ -24,7 +24,8 @@ conversation UI stays in the separate agent renderer packages.
 Settings sections use pure request machines and window-local plugin memory. Non-secret edits survive closing
 settings and reconnecting the plugin; passwords and member tokens are cleared when their form closes. Reads follow
 the caller's lifetime. Accepted writes finish under the main plugin's lifetime, with serialized configuration and
-Nexus changes and bounded request deadlines. Typed change events refresh the other windows.
+Nexus changes and bounded request deadlines. Typed change events refresh the other windows. Each rail reads native
+pairing presence from SQLite when its window opens. Pairing and disconnecting update the open rails immediately.
 
 The agent rail is a Solid entry in the combined renderer build, still served as `desktop-tab/tabbar.html` through
 its isolated preload. Current API 1 hosts provide optional `connection` and `presentation` capabilities: presentation

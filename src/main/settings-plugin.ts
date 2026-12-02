@@ -5,10 +5,10 @@ import type { DesktopExtensionServices } from "@opencode/desktop/extension"
 import type { MainContext } from "@opencode/plugin/gui/main"
 import { Settings } from "../shared/settings"
 import type { SearchProvider } from "../shared/settings"
-import { pairNative } from "./nexus-native"
+import { forgetNativePairing, pairNative } from "./nexus-native"
 import { electronHttp, serviceClient, serviceEndpoint } from "./service-client"
 
-export function setup(ctx: MainContext, host: DesktopExtensionServices, changed: () => void) {
+export function setup(ctx: MainContext, host: DesktopExtensionServices, paired: (value: boolean) => void) {
   const config = Semaphore.makeUnsafe(1)
   const native = Semaphore.makeUnsafe(1)
   const proxy = Semaphore.makeUnsafe(1)
@@ -40,7 +40,6 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, changed:
         .list()
         .filter((window) => window.id !== origin)
         .forEach((window) => provider.emit("changed", section, window.id))
-      if (section === "nexus") changed()
     })
   const provider = ctx.provide(Settings, {
     get: (_input, caller) => run(search(), caller.signal),
@@ -84,6 +83,7 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, changed:
             const status = yield* pairNative(ctx.storage, service, input).pipe(
               Effect.catchTag("NativeFailure", (failure) => Effect.fail(new Error(ctx.t(failure.reason)))),
             )
+            paired(true)
             yield* notify("nexus", caller.window)
             return status
           }),
@@ -97,7 +97,8 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, changed:
           Effect.gen(function* () {
             const service = yield* nexus
             const status = yield* service.disconnect()
-            ctx.storage.remove("nexus-native")
+            forgetNativePairing(ctx.storage)
+            paired(false)
             yield* notify("nexus", caller.window)
             return status
           }),

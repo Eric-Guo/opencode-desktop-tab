@@ -11,6 +11,7 @@ import { loadSsoBearerApiKey, getCybrosCurrentUser, signInToThapeSso } from "./t
 import { createTabController } from "./tabs"
 import { configureEnvironment } from "./environment"
 import { localRendererOptions } from "./local-renderer"
+import { hasNativePairing } from "./nexus-native"
 import { createNexusRenderer } from "./nexus-renderer"
 import type { DesktopExtensionServices } from "@opencode/desktop/extension"
 import { Option, Schema } from "effect"
@@ -32,7 +33,7 @@ function createExtension() {
     }
   >()
   let services: DesktopExtensionServices | undefined
-  const refresh = new Set<() => void>()
+  const refresh = new Set<(paired?: boolean) => void>()
   let tabs: ReturnType<typeof loadDesktopTabs> = []
   let configDirectory: string | undefined
 
@@ -76,7 +77,7 @@ function createExtension() {
           async mainEntry() {
             const { setup } = await import("./settings-plugin")
 
-            return { default: (ctx) => setup(ctx, host, () => refresh.forEach((send) => send())) }
+            return { default: (ctx) => setup(ctx, host, (paired) => refresh.forEach((send) => send(paired))) }
           },
         },
       ]
@@ -126,6 +127,7 @@ function createExtension() {
   }
 
   function createWindow(host: DesktopWindowHost) {
+    let paired = tabs.some((tab) => tab.type === "local" && tab.localNexus) && hasNativePairing(host.storage)
     const win = host.window
     if (!host.createPanel) throw new Error("Desktop host does not support extension panels")
 
@@ -229,9 +231,7 @@ function createExtension() {
           id: tab.id,
           title: tab.title,
           label: tab.label,
-          skipDisplay:
-            tab.skipDisplay ||
-            (tab.type === "local" && tab.localNexus === true && !host.storage.get("plugin.sigmaagents", "nexus-native")),
+          skipDisplay: tab.skipDisplay || (tab.type === "local" && tab.localNexus === true && !paired),
         })),
         ssoConfigured: Boolean(process.env.THAPE_SSO_BEARER_API_KEY?.trim()),
         navigation: {
@@ -267,7 +267,11 @@ function createExtension() {
       },
     })
     const stopPresentation = host.presentation?.subscribe(sendState)
-    refresh.add(sendState)
+    const refreshWindow = (value?: boolean) => {
+      if (value !== undefined) paired = value
+      sendState()
+    }
+    refresh.add(refreshWindow)
     win.on("resize", layout)
     controller.select("opencode")
     return {
@@ -277,7 +281,7 @@ function createExtension() {
       forget: () => host.storage.clear(namespace),
       dispose() {
         stopPresentation?.()
-        refresh.delete(sendState)
+        refresh.delete(refreshWindow)
         win.off("resize", layout)
         controller.dispose()
         if (!bar.webContents.isDestroyed()) bar.webContents.close({ waitForBeforeUnload: false })

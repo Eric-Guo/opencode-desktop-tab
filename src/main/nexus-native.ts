@@ -5,14 +5,25 @@ import type { serviceClient } from "./service-client"
 import type { Storage } from "@opencode/plugin/gui/main"
 import { NativeSetup } from "../shared/settings"
 
+const key = "nexus-native"
+const namespace = "plugin.sigmaagents"
 const Record = Schema.Struct({ origin: Schema.String, token: Schema.String })
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Record))
+
+/** The rail only needs presence, including before the settings plugin starts. */
+export function hasNativePairing(storage: DesktopExtensionStore) {
+  return Boolean(storage.get(namespace, key))
+}
+
+export function forgetNativePairing(storage: Storage) {
+  storage.remove(key)
+}
 
 export function nativeConfiguration(
   storage: DesktopExtensionStore,
   connection: DesktopExtensionServices["connection"],
 ) {
-  const raw = storage.get("plugin.sigmaagents", "nexus-native")
+  const raw = storage.get(namespace, key)
   if (!raw) return {}
   const record = decode(raw)
   return {
@@ -51,8 +62,6 @@ export const pairNative = Effect.fn("DesktopTab.pairNative")(function* (
   if (status.origin !== origin) return yield* Effect.fail(new NativeFailure({ reason: "nativeOriginChanged" }))
 
   const token = safeStorage.encryptString(setup.token.trim()).toString("base64")
-  storage
-    .store("nexus-native", { schema: Record, initial: { origin: "", token: "" } })
-    .set({ origin: status.origin, token })
+  storage.store(key, { schema: Record, initial: { origin: "", token: "" } }).set({ origin: status.origin, token })
   return status
 })
