@@ -17,15 +17,28 @@ export function createTabController<View extends { setVisible(visible: boolean):
   const current = { state: initialState() }
   const dispatch = (event: Event) => {
     const next = transition(current.state, event, tabs)
-    // Acquire before committing selection, so a failed creation leaves the previous tab usable.
+    // Commit selection only after the new view is attached.
     next.commands
       .filter((command) => command.type === "create")
       .forEach((command) => {
         const tab = tabs.find((tab) => tab.id === command.id)
         if (!tab) return
+
         const view = host.create(tab)
+
+        try {
+          host.attach(view)
+        } catch (error) {
+          try {
+            host.release(view)
+          } catch {
+            // Keep the attachment error if the host cannot tear down the view.
+          }
+
+          throw error
+        }
+
         views.set(command.id, view)
-        host.attach(view)
       })
     current.state = next.state
     next.commands.forEach((command) => {

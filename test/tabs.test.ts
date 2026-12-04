@@ -25,9 +25,10 @@ const tabs: DesktopTab[] = [
     releaseWhenLostFocus: true,
   },
 ]
-function fixture() {
+function fixture(failure?: "attach" | "release") {
   const releases: string[] = []
   const creations: string[] = []
+  const attachmentError = new Error("could not attach view")
   const view = (id: string) => ({
     id,
     visible: false,
@@ -42,9 +43,12 @@ function fixture() {
       creations.push(tab.id)
       return view(tab.id)
     },
-    attach() {},
+    attach() {
+      if (failure && creations.length === 1) throw attachmentError
+    },
     release(view) {
       releases.push(view.id)
+      if (failure === "release" && creations.length === 1) throw new Error("could not release view")
     },
     changed() {},
   })
@@ -105,5 +109,22 @@ test("disposal is terminal: selecting or disposing again never reacquires a view
   f.controller.select("renderer")
   expect(f.creations).toEqual(["site"])
   expect(f.releases).toEqual(["opencode", "site"])
+  expect(f.controller.views()).toEqual([])
+})
+
+test.each(["attach", "release"] as const)("an attachment failure permits retry after an error in %s", (failure) => {
+  const f = fixture(failure)
+  f.controller.select("opencode")
+  expect(() => f.controller.select("site")).toThrow("could not attach view")
+  expect(f.controller.active()).toBe(f.primary)
+  expect(f.primary.visible).toBe(true)
+  expect(f.controller.views()).toEqual([f.primary])
+  expect(f.releases).toEqual(["site"])
+
+  f.controller.select("site")
+  expect(f.controller.active().id).toBe("site")
+  expect(f.creations).toEqual(["site", "site"])
+  f.controller.dispose()
+  expect(f.releases).toEqual(["site", "opencode", "site"])
   expect(f.controller.views()).toEqual([])
 })
