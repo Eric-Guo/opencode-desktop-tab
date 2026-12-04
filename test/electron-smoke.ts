@@ -1481,6 +1481,20 @@ async function main() {
         ),
         language.description,
       )
+      for (const [control, title] of [
+        ["provider", "search-title"],
+        ["fetch-provider", "fetch-title"],
+        ["image-model", "image-title"],
+        ["proxy-mode", "proxy-mode-title"],
+      ]) {
+        const select = JSON.stringify(`#${control} [data-component=select-v2]`)
+        const heading = JSON.stringify(`#${title}`)
+        assert.equal(
+          await settings.executeJavaScript(`document.querySelector(${select})?.getAttribute('aria-label')`),
+          await settings.executeJavaScript(`document.querySelector(${heading}).textContent`),
+          `${control} uses its localized settings title as its accessible name`,
+        )
+      }
       assert.equal(
         await settings.executeJavaScript("document.querySelector('#search-credentials').textContent"),
         language.credentials,

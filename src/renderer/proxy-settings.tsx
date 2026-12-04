@@ -1,7 +1,6 @@
 import { Show, createMemo } from "solid-js"
 import { usePlugin } from "@opencode/plugin/gui"
 import { Button } from "@opencode/ui/button"
-import { Select } from "@opencode/ui/select"
 import { TextInput } from "@opencode/ui/text-input"
 import type { DesktopProxySettings, DesktopProxyResult } from "@opencode/desktop/extension"
 import type definition from "../shared/plugin"
@@ -47,10 +46,10 @@ export default function ProxySettingsSection() {
   const proxyModes = createMemo(
     () =>
       [
-        { id: "default", name: ctx.t("proxyDefault") },
-        { id: "manual", name: ctx.t("proxyManual") },
-        { id: "direct", name: ctx.t("proxyDirect") },
-      ] satisfies { id: DesktopProxySettings["mode"]; name: string }[],
+        { value: "default", label: ctx.t("proxyDefault") },
+        { value: "manual", label: ctx.t("proxyManual") },
+        { value: "direct", label: ctx.t("proxyDirect") },
+      ] satisfies { value: DesktopProxySettings["mode"]; label: string }[],
   )
   const message = () => {
     const state = section.state()
@@ -129,19 +128,14 @@ export default function ProxySettingsSection() {
           description={ctx.t("proxyDescription")}
         >
           <div id="proxy-mode">
-            <Select
-              aria-labelledby="proxy-mode-title"
+            <ui.Select
+              label={ctx.t("proxyMode")}
               options={proxyModes()}
-              current={proxyModes().find((mode) => mode.id === draft.mode)}
-              value={(mode) => mode.id}
-              label={(mode) => mode.name}
-              placement="bottom-end"
-              gutter={6}
+              value={draft.mode}
               disabled={section.busy() || !available()}
-              onSelect={(mode) =>
-                mode &&
+              onChange={(mode) =>
                 edit((draft) => {
-                  draft.mode = mode.id
+                  draft.mode = mode
                   draft.dirty = true
                 })
               }

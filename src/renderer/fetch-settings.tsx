@@ -1,7 +1,6 @@
 import { usePlugin } from "@opencode/plugin/gui"
 import { ConfigWebFetch } from "@opencode/schema/config/webfetch"
 import { Button } from "@opencode/ui/button"
-import { Select } from "@opencode/ui/select"
 import type definition from "../shared/plugin"
 import type { FetchSettings } from "../shared/settings"
 import { createSettingsSection } from "./section"
@@ -67,16 +66,12 @@ export default function FetchSettingsSection() {
         description={<span id="fetch-description">{ctx.t("fetchDescription")}</span>}
       >
         <div id="fetch-provider" role="group" aria-labelledby="fetch-title" aria-describedby="fetch-description">
-          <Select
-            aria-labelledby="fetch-title"
-            options={[...ConfigWebFetch.Provider.literals]}
-            current={draft.selected}
-            label={name}
-            placement="bottom-end"
-            gutter={6}
+          <ui.Select
+            label={ctx.t("fetchTitle")}
+            options={ConfigWebFetch.Provider.literals.map((provider) => ({ value: provider, label: name(provider) }))}
+            value={draft.selected}
             disabled={disabled()}
-            onSelect={(provider) =>
-              provider &&
+            onChange={(provider) =>
               edit((draft) => {
                 draft.selected = provider
                 draft.dirty = true

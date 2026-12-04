@@ -1,6 +1,5 @@
 import { usePlugin } from "@opencode/plugin/gui"
 import { Button } from "@opencode/ui/button"
-import { Select } from "@opencode/ui/select"
 import { Schema } from "effect"
 import { SearchProvider } from "../shared/settings"
 import type { SearchSettings } from "../shared/settings"
@@ -70,19 +69,14 @@ export default function SearchSettingsSection() {
         description={<span id="search-description">{ctx.t("searchDescription")}</span>}
       >
         <div id="provider" role="group" aria-labelledby="search-title" aria-describedby="search-description">
-          <Select
-            aria-labelledby="search-title"
-            options={[...(section.value()?.providers ?? [])]}
-            current={section.value()?.providers.find((provider) => provider.id === draft.selected)}
-            value={(provider) => provider.id}
-            label={(provider) => provider.name}
-            placement="bottom-end"
-            gutter={6}
+          <ui.Select
+            label={ctx.t("searchTitle")}
+            options={section.value()?.providers.map((provider) => ({ value: provider.id, label: provider.name })) ?? []}
+            value={draft.selected}
             disabled={section.busy() || !available()}
-            onSelect={(provider) =>
-              provider &&
+            onChange={(provider) =>
               edit((draft) => {
-                draft.selected = provider.id
+                draft.selected = provider
                 draft.dirty = true
               })
             }

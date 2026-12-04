@@ -1,7 +1,6 @@
 import { createMemo } from "solid-js"
 import { usePlugin } from "@opencode/plugin/gui"
 import { Button } from "@opencode/ui/button"
-import { Select } from "@opencode/ui/select"
 import type { ImageSettings } from "../shared/settings"
 import type definition from "../shared/plugin"
 import { createSettingsSection } from "./section"
@@ -25,10 +24,10 @@ export default function ImageSettingsSection() {
   const choices = createMemo(() => {
     const models = section.value()?.models ?? []
     return [
-      { id: "", name: ctx.t("imageDefault") },
-      ...models,
+      { value: "", label: ctx.t("imageDefault") },
+      ...models.map((item) => ({ value: item.id, label: item.name })),
       ...(draft.selected && !models.some((item) => item.id === draft.selected)
-        ? [{ id: draft.selected, name: draft.selected }]
+        ? [{ value: draft.selected, label: draft.selected }]
         : []),
     ]
   })
@@ -81,19 +80,14 @@ export default function ImageSettingsSection() {
         description={ctx.t("imageDescription")}
       >
         <div id="image-model">
-          <Select
-            aria-labelledby="image-title"
+          <ui.Select
+            label={ctx.t("imageTitle")}
             options={choices()}
-            current={choices().find((item) => item.id === draft.selected)}
-            value={(item) => item.id}
-            label={(item) => item.name}
-            placement="bottom-end"
-            gutter={6}
+            value={draft.selected}
             disabled={!section.available() || section.busy() || !section.value()}
-            onSelect={(item) =>
-              item &&
+            onChange={(value) =>
               edit((draft) => {
-                draft.selected = item.id
+                draft.selected = value
                 draft.dirty = true
               })
             }
