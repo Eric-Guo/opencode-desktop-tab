@@ -1,12 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron"
-import type { CybrosCurrentUser, ServerReadyData } from "../shared/api"
+import { channels, type ExternalTabAPI } from "../shared/api"
 
-const api: {
-  awaitInitialization: () => Promise<ServerReadyData>
-  getCybrosCurrentUser: () => Promise<CybrosCurrentUser>
-} = {
-  awaitInitialization: () => ipcRenderer.invoke("await-initialization"),
-  getCybrosCurrentUser: () => ipcRenderer.invoke("get-cybros-current-user"),
-}
-
-contextBridge.exposeInMainWorld("api", api)
+contextBridge.exposeInMainWorld("api", {
+  awaitInitialization: () => ipcRenderer.invoke(channels.siteInitialization),
+  getCybrosCurrentUser: () => ipcRenderer.invoke(channels.siteCurrentUser),
+} satisfies ExternalTabAPI)

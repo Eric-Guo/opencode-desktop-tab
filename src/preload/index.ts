@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron"
+import { channels, type AccountAPI } from "../shared/api"
 
 contextBridge.exposeInMainWorld("desktopTabAccount", {
-  signIn: (credentials: { username: string; password: string }) =>
-    ipcRenderer.invoke("desktop-tabs-account", "sign-in", credentials),
-  currentUser: () => ipcRenderer.invoke("desktop-tabs-account", "current-user"),
-})
+  signIn: (credentials) => ipcRenderer.invoke(channels.account, "sign-in", credentials),
+  currentUser: () => ipcRenderer.invoke(channels.account, "current-user"),
+} satisfies AccountAPI)

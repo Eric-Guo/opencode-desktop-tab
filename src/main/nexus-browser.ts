@@ -7,6 +7,7 @@ import { Effect, Option, Schema } from "effect"
 import { attachment, initialState, ready, snapshot, transition } from "./nexus-browser-machine"
 import type { Event } from "./nexus-browser-machine"
 import { electronHttp, serviceClient, serviceEndpoint } from "./service-client"
+import { channels } from "../shared/api"
 
 const STORAGE = "opencode.nexus-browser"
 
@@ -29,7 +30,7 @@ export function createNexusBrowser(
 
   function publish() {
     const value = snapshot(state)
-    if (value && !contents.isDestroyed()) contents.send("nexus-browser-state", value)
+    if (value && !contents.isDestroyed()) contents.send(channels.nexusState, value)
   }
 
   function dispatch(event: Event) {

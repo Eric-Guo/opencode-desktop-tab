@@ -1,13 +1,10 @@
 import type { DesktopRendererExtension } from "@opencode/desktop/extension"
 import definition from "../shared/plugin"
-import type { CybrosCurrentUser } from "../shared/api"
+import type { AccountAPI } from "../shared/api"
 
 declare global {
   interface Window {
-    desktopTabAccount: {
-      signIn(credentials: { username: string; password: string }): Promise<void>
-      currentUser(): Promise<CybrosCurrentUser | null>
-    }
+    desktopTabAccount: AccountAPI
   }
 }
 const extension: DesktopRendererExtension = {

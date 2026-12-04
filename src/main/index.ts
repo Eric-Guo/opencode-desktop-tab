@@ -19,27 +19,32 @@ import { BrowserPaneAction, BrowserPaneBounds } from "@opencode/nexus-ui/browser
 import definition from "../shared/plugin"
 import { Credentials, TabRequest } from "../shared/schema"
 import type { TabsState } from "../shared/schema"
+import { channels } from "../shared/api"
+
+type Client =
+  | { role: "bar"; request: (request: TabRequest) => void }
+  | { role: "renderer"; initialization: DesktopTabInitialization }
+  | { role: "site"; tab: ExternalDesktopTab; initialization: DesktopTabInitialization }
+  | { role: "nexus"; nexus: ReturnType<typeof createNexusRenderer> }
+
+function hasRole<Role extends Client["role"]>(
+  client: Client | undefined,
+  role: Role,
+): client is Extract<Client, { role: Role }> {
+  return client?.role === role
+}
 
 function createExtension() {
-  const clients = new Map<
-    number,
-    {
-      contents: WebContents
-      role: "bar" | "renderer" | "site" | "nexus"
-      tab?: ExternalDesktopTab
-      initialization?: DesktopTabInitialization
-      request?: (request: TabRequest) => void
-      nexus?: ReturnType<typeof createNexusRenderer>
-    }
-  >()
+  const clients = new Map<number, Client>()
   let services: DesktopExtensionServices | undefined
   const refresh = new Set<(paired?: boolean) => void>()
   let tabs: ReturnType<typeof loadDesktopTabs> = []
   let configDirectory: string | undefined
 
-  function register(contents: WebContents, client: Omit<NonNullable<ReturnType<typeof clients.get>>, "contents">) {
-    clients.set(contents.id, { contents, ...client })
-    contents.once("destroyed", () => clients.delete(contents.id))
+  function register(contents: WebContents, client: Client) {
+    const id = contents.id
+    clients.set(id, client)
+    contents.once("destroyed", () => clients.delete(id))
   }
 
   const extension: DesktopExtension = {
@@ -58,8 +63,9 @@ function createExtension() {
       ...new Set(tabs.flatMap((tab) => (tab.type === "web" && tab.localServer ? [new URL(tab.url).origin] : []))),
     ],
     rendererData(contents) {
+      const client = clients.get(contents.id)
       return {
-        ...clients.get(contents.id)?.initialization,
+        ...(client && "initialization" in client ? client.initialization : {}),
         ...(process.env.THAPE_SSO_BEARER_API_KEY ? { ssoJwtSecretKey: process.env.THAPE_SSO_BEARER_API_KEY } : {}),
       }
     },
@@ -85,11 +91,11 @@ function createExtension() {
     ipc(host) {
       services = host
       return {
-        "desktop-tabs-request": (event, action, value) => {
-          const client = requireClient(event, "bar")
-          return client.request?.(Schema.decodeUnknownSync(TabRequest)({ action, value }))
+        [channels.railRequest]: (event, action, value) => {
+          const { client } = requireClient(event, "bar")
+          return client.request(Schema.decodeUnknownSync(TabRequest)({ action, value }))
         },
-        "desktop-tabs-account": async (event, action, value) => {
+        [channels.account]: async (event, action, value) => {
           requireClient(event, "renderer")
           if (action === "current-user") return process.env.THAPE_SSO_BEARER_API_KEY ? currentUser() : null
           const credentials = Schema.decodeUnknownOption(Credentials)(value)
@@ -103,24 +109,24 @@ function createExtension() {
           refresh.forEach((send) => send())
         },
         // Compatibility for existing sites: only the registered top-level configured origin may call these.
-        "await-initialization": async (event) => {
-          const client = requireClient(event, "site")
+        [channels.siteInitialization]: async (event) => {
+          const { client } = requireClient(event, "site")
           const connection = await host.connection()
           requireClient(event, "site")
           return {
             url: connection.url,
-            ...(client.tab?.localServer ? { password: connection.password } : {}),
+            ...(client.tab.localServer ? { password: connection.password } : {}),
             ...extension.rendererData?.(event.sender),
           }
         },
-        "get-cybros-current-user": (event) => {
+        [channels.siteCurrentUser]: (event) => {
           requireClient(event, "site")
           return currentUser()
         },
-        "nexus-browser-refresh": (event) => requireBrowser(event).refresh(),
-        "nexus-browser-layout": (event, bounds) =>
+        [channels.nexusRefresh]: (event) => requireBrowser(event).refresh(),
+        [channels.nexusLayout]: (event, bounds) =>
           requireBrowser(event).layout(Schema.decodeUnknownSync(BrowserPaneBounds)(bounds)),
-        "nexus-browser-command": (event, action) =>
+        [channels.nexusCommand]: (event, action) =>
           requireBrowser(event).command(Schema.decodeUnknownSync(BrowserPaneAction)(action)),
       }
     },
@@ -224,7 +230,7 @@ function createExtension() {
     const navigation = () => controller.active().webContents.navigationHistory
     function sendState() {
       if (bar.webContents.isDestroyed()) return
-      bar.webContents.send("desktop-tabs-state", {
+      bar.webContents.send(channels.railState, {
         active: controller.id() ?? "opencode",
         presentation: host.presentation?.get(),
         tabs: tabs.map((tab) => ({
@@ -298,22 +304,24 @@ function createExtension() {
     }
   }
 
-  function requireClient(event: IpcMainInvokeEvent, role: "bar" | "renderer" | "site" | "nexus") {
+  function requireClient<Role extends Client["role"]>(event: IpcMainInvokeEvent, role: Role) {
     const client = clients.get(event.sender.id)
-    if (!client || client.role !== role || event.senderFrame !== event.sender.mainFrame)
+    const frame = event.senderFrame
+
+    if (!hasRole(client, role) || !frame || frame !== event.sender.mainFrame)
       throw new Error("Invalid desktop tab sender")
-    if (role === "site" && (!client.tab || new URL(event.senderFrame.url).origin !== new URL(client.tab.url).origin))
+    if (hasRole(client, "site") && new URL(frame.url).origin !== new URL(client.tab.url).origin)
       throw new Error("Invalid desktop tab origin")
-    return client
+    return { client, frame }
   }
 
   function requireBrowser(event: IpcMainInvokeEvent) {
-    const { nexus } = requireClient(event, "nexus")
-    const sender = new URL(event.senderFrame?.url ?? "about:blank")
+    const caller = requireClient(event, "nexus")
+    const sender = new URL(caller.frame.url)
 
     sender.hash = ""
-    if (!nexus || sender.href !== nexus.url) throw new Error("Invalid Nexus Browser origin")
-    return nexus.browser
+    if (sender.href !== caller.client.nexus.url) throw new Error("Invalid Nexus Browser origin")
+    return caller.client.nexus.browser
   }
 
   function currentUser() {
