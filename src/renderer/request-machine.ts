@@ -6,7 +6,7 @@ export type State<T> = {
   | { readonly type: "loading" }
   | { readonly type: "saving"; readonly refresh: boolean }
   | { readonly type: "ready"; readonly saved: boolean }
-  | { readonly type: "failed"; readonly reason: "invalid" | "request" }
+  | { readonly type: "failed"; readonly reason: "invalid" | "request"; readonly reconciling?: true }
   | { readonly type: "disposed" }
 )
 
@@ -53,25 +53,48 @@ export function transition<T, Input>(
     if (state.type === "waiting" && event.type === "refresh") return unchanged
     if (state.type === "saving") return { state: { ...state, refresh: true }, commands: [] }
 
+    const attempt = state.attempt + 1
+
     return {
-      state: { type: "loading", attempt: state.attempt + 1, value: state.value },
-      commands: [{ type: "abort" }, { type: "read", attempt: state.attempt + 1 }],
+      state:
+        state.type === "failed" && state.reconciling
+          ? { ...state, attempt }
+          : { type: "loading", attempt, value: state.value },
+      commands: [{ type: "abort" }, { type: "read", attempt }],
     }
   }
   if (event.type === "save") {
-    if (state.type !== "ready" && state.type !== "failed") return unchanged
+    if (state.type !== "ready" && (state.type !== "failed" || state.reconciling)) return unchanged
 
     return {
       state: { type: "saving", attempt: state.attempt + 1, value: state.value, refresh: false },
       commands: [{ type: "write", attempt: state.attempt + 1, input: event.input }],
     }
   }
-  if ((state.type !== "loading" && state.type !== "saving") || event.attempt !== state.attempt) return unchanged
-  if (event.type === "failed")
+  if (event.attempt !== state.attempt || !busy(state)) return unchanged
+  if (state.type === "failed")
     return {
-      state: { type: "failed", reason: event.reason ?? "request", attempt: state.attempt, value: state.value },
-      commands: [],
+      state: {
+        type: "failed",
+        reason: state.reason,
+        attempt: state.attempt,
+        value: event.type === "succeeded" ? event.value : state.value,
+      },
+      commands: event.type === "succeeded" ? [{ type: "apply", value: event.value, saved: false }] : [],
     }
+  if (event.type === "failed") {
+    const reason = event.reason ?? "request"
+    if (state.type === "saving" && state.refresh) {
+      const attempt = state.attempt + 1
+
+      return {
+        state: { type: "failed", reason, attempt, value: state.value, reconciling: true },
+        commands: [{ type: "read", attempt }],
+      }
+    }
+
+    return { state: { type: "failed", reason, attempt: state.attempt, value: state.value }, commands: [] }
+  }
 
   const commands: Command<T, Input>[] = [{ type: "apply", value: event.value, saved: state.type === "saving" }]
   if (state.type === "saving" && state.refresh)
@@ -86,7 +109,8 @@ export function transition<T, Input>(
   }
 }
 
-export const busy = <T>(state: State<T>) => state.type === "loading" || state.type === "saving"
+export const busy = <T>(state: State<T>) =>
+  state.type === "loading" || state.type === "saving" || (state.type === "failed" && state.reconciling === true)
 export const available = <T>(state: State<T>) => state.type !== "waiting" && state.type !== "disposed"
 
 export const unavailable = <T>(state: State<T>) =>

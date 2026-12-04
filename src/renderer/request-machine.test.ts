@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { initialState, transition } from "./request-machine"
+import { busy, initialState, transition } from "./request-machine"
 import type { State } from "./request-machine"
 
 test("refreshes coalesce behind a write and stale reads cannot overwrite the saved result", () => {
@@ -37,4 +37,37 @@ test("failure releases the form for retry and duplicate saves never start anothe
   expect(failed.type).toBe("failed")
   expect(failed.value).toBe("snapshot")
   expect(transition(failed, { type: "refresh" }).commands.at(-1)?.type).toBe("read")
+})
+
+test.each(["succeeded", "failed"] as const)("a deferred refresh that %s preserves the save error", (type) => {
+  const ready: State<string> = { type: "ready", attempt: 1, value: "previous", saved: false }
+  const saving = transition(ready, { type: "save", input: "draft" }).state
+  const invalidated = transition(saving, { type: "refresh" }).state
+  const repeated = transition(invalidated, { type: "refresh" })
+  expect(repeated.commands).toEqual([])
+
+  const read = transition(repeated.state, { type: "failed", attempt: 2, reason: "invalid" })
+  expect(read.commands).toEqual([{ type: "read", attempt: 3 }])
+  expect(read.state).toMatchObject({ type: "failed", reason: "invalid", value: "previous" })
+  expect(busy(read.state)).toBe(true)
+  expect(transition(read.state, { type: "save", input: "draft" }).commands).toEqual([])
+  expect(transition(read.state, { type: "succeeded", attempt: 2, value: "stale" }).state).toBe(read.state)
+
+  const ended = transition(read.state, { type: "suspended" }).state
+  expect(transition(ended, { type: "succeeded", attempt: 3, value: "late" }).state).toBe(ended)
+
+  const settled = transition(
+    read.state,
+    type === "succeeded"
+      ? { type, attempt: 3, value: "current" }
+      : { type, attempt: 3, reason: "request" },
+  )
+  expect(settled.state).toEqual({
+    type: "failed",
+    reason: "invalid",
+    attempt: 3,
+    value: type === "succeeded" ? "current" : "previous",
+  })
+  expect(settled.commands).toEqual(type === "succeeded" ? [{ type: "apply", value: "current", saved: false }] : [])
+  expect(busy(settled.state)).toBe(false)
 })
