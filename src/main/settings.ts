@@ -7,20 +7,24 @@ import { WebSearch } from "@opencode/client/effect"
 import { serviceClient } from "./service-client"
 import { SearchProvider } from "../shared/settings"
 
+export type ConfigWrite<T> = { selection: T; onAccepted: Effect.Effect<void> }
+
 export const searchSettings = Effect.fn("DesktopTab.searchSettings")(function* (
   endpoint: { url: string; headers: Readonly<Record<string, string>> },
   directory: string,
-  provider?: SearchProvider,
+  write?: ConfigWrite<SearchProvider>,
 ) {
   const client = yield* serviceClient(endpoint)
   const location = { directory }
 
-  if (provider !== undefined)
-    yield* client.experimental.config.update({
-      location,
-      target: "user",
-      websearch: new ConfigWebSearch.Info({ provider: Schema.decodeSync(WebSearch.ID)(provider) }),
-    })
+  if (write)
+    yield* client.experimental.config
+      .update({
+        location,
+        target: "user",
+        websearch: new ConfigWebSearch.Info({ provider: Schema.decodeSync(WebSearch.ID)(write.selection) }),
+      })
+      .pipe(Effect.tap(write.onAccepted))
 
   const data = yield* Effect.all([client.websearch.providers({ location }), client.config.get({ location })], {
     concurrency: 2,
@@ -49,17 +53,19 @@ export const searchSettings = Effect.fn("DesktopTab.searchSettings")(function* (
 export const fetchSettings = Effect.fn("DesktopTab.fetchSettings")(function* (
   endpoint: { url: string; headers: Readonly<Record<string, string>> },
   directory: string,
-  provider?: ConfigWebFetch.Provider,
+  write?: ConfigWrite<ConfigWebFetch.Provider>,
 ) {
   const client = yield* serviceClient(endpoint)
   const location = { directory }
 
-  if (provider !== undefined)
-    yield* client.experimental.config.update({
-      location,
-      target: "user",
-      experimental: { webfetch: new ConfigWebFetch.Info({ provider }) },
-    })
+  if (write)
+    yield* client.experimental.config
+      .update({
+        location,
+        target: "user",
+        experimental: { webfetch: new ConfigWebFetch.Info({ provider: write.selection }) },
+      })
+      .pipe(Effect.tap(write.onAccepted))
 
   const entries = yield* client.config.get({ location })
   const settings = settingsLocation(
@@ -71,7 +77,7 @@ export const fetchSettings = Effect.fn("DesktopTab.fetchSettings")(function* (
     ),
   )
 
-  if (provider !== undefined && settings.saved !== provider)
+  if (write && settings.saved !== write.selection)
     return yield* Effect.fail(new Error("The OpenCode service did not save the web fetch provider"))
 
   return { ...settings, selection: settings.selection ?? "direct" }
@@ -80,18 +86,22 @@ export const fetchSettings = Effect.fn("DesktopTab.fetchSettings")(function* (
 export const imageSettings = Effect.fn("DesktopTab.imageSettings")(function* (
   endpoint: { url: string; headers: Readonly<Record<string, string>> },
   directory: string,
-  selection?: string | null,
+  write?: ConfigWrite<string | null>,
 ) {
   const client = yield* serviceClient(endpoint)
   const location = { directory }
-  if (selection !== undefined)
-    yield* client.experimental.config.update({
-      location,
-      target: "user",
-      experimental: {
-        image_generate: selection === null ? null : { model: Schema.decodeSync(ConfigModel.Selection)(selection) },
-      },
-    })
+  if (write)
+    yield* client.experimental.config
+      .update({
+        location,
+        target: "user",
+        experimental: {
+          image_generate:
+            write.selection === null ? null : { model: Schema.decodeSync(ConfigModel.Selection)(write.selection) },
+        },
+      })
+      .pipe(Effect.tap(write.onAccepted))
+
   const data = yield* Effect.all([client.model.list({ location, types: ["image"] }), client.config.get({ location })], {
     concurrency: 2,
   })

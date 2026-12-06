@@ -3,6 +3,11 @@ import { transition } from "./page-load"
 import type { Event, State } from "./page-load"
 
 test.each([
+  ["preparing", "finished", "preparing"],
+  ["preparing", "started", "loading"],
+  ["preparing", "failed", "failed"],
+  ["failed", "prepare", "preparing"],
+  ["preparing", "disposed", "disposed"],
   ["ready", "started", "loading"],
   ["loading", "failed", "failed"],
   ["failed", "started", "loading"],

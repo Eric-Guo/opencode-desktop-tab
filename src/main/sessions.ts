@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 const permissions = new WeakMap<Session, Map<number, (permission: string, url?: string) => boolean>>()
-const restores = new Map<string, { owners: Set<WebContents>; ready: Promise<() => void> }>()
+const restores = new Map<string, { owners: Map<WebContents, () => void>; ready: Promise<() => void> }>()
 const namespace = "opencode.desktop-tab-cookies"
 
 export function setSitePermissions(contents: WebContents, allow: (permission: string, url?: string) => boolean) {
@@ -31,24 +31,37 @@ export function restoreSession(
   storage: DesktopExtensionStore,
   log: (message: string, error?: unknown) => void,
 ) {
-  const entry = restores.get(partition) ?? { owners: new Set<WebContents>(), ready: restore(partition, storage, log) }
-  restores.set(partition, entry)
-  entry.owners.add(contents)
-  contents.once("destroyed", () => {
+  const cached = restores.get(partition)
+  const entry = cached ?? { owners: new Map<WebContents, () => void>(), ready: restore(partition, storage, log) }
+
+  if (!cached) {
+    restores.set(partition, entry)
+    void entry.ready.catch(() => {
+      restores.delete(partition)
+      entry.owners.forEach((release, owner) => owner.off("destroyed", release))
+      entry.owners.clear()
+    })
+  }
+
+  if (entry.owners.has(contents)) return entry.ready
+
+  const release = () => {
     entry.owners.delete(contents)
     if (entry.owners.size) return
+
     // Keep the entry until restoration settles: a new view can join work already in flight.
     void entry.ready.then(
       (dispose) => {
-        if (entry.owners.size) return
+        if (entry.owners.size || restores.get(partition) !== entry) return
+
+        restores.delete(partition)
         dispose()
-        if (restores.get(partition) === entry) restores.delete(partition)
       },
-      () => {
-        if (restores.get(partition) === entry) restores.delete(partition)
-      },
+      () => undefined,
     )
-  })
+  }
+  entry.owners.set(contents, release)
+  contents.once("destroyed", release)
   return entry.ready
 }
 

@@ -1,4 +1,4 @@
-import { Command, SettingsPage, Style } from "@opencode/plugin/gui"
+import { SettingsPage, Style } from "@opencode/plugin/gui"
 import type { Plugin } from "@opencode/plugin/gui"
 import { lazy, Suspense } from "solid-js"
 import type definition from "../shared/plugin"
@@ -8,11 +8,6 @@ const SigmaSettings = lazy(() => import("./settings"))
 
 const setup: Plugin.Setup<typeof definition> = (ctx) => {
   ctx.add(Style, css)
-  ctx.add(Command, () => ({
-    id: "settings",
-    title: ctx.t("sigmaSettings"),
-    run: () => ctx.layout.settings("sigmaagents"),
-  }))
   ctx.add(SettingsPage, () => ({
     id: "sigmaagents",
     title: ctx.t("sigmaSettings"),

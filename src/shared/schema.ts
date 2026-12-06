@@ -38,3 +38,8 @@ export const TabRequest = Schema.Union([
 export type TabRequest = typeof TabRequest.Type
 
 export const Credentials = Schema.Struct({ username: Schema.String, password: Schema.String })
+
+export const AccountRequest = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("current-user") }),
+  Schema.Struct({ action: Schema.Literal("sign-in"), credentials: Credentials }),
+])

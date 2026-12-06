@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { randomBytes } from "node:crypto"
 import { createServer } from "node:http"
 import type { ServerResponse } from "node:http"
-import type { ConfigEntry } from "@opencode/client/promise"
+import type { ConfigEntry, OpenCodeEvent, SessionMessageInfo } from "@opencode/client/promise"
 import { Config } from "@opencode/schema/config"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
@@ -15,6 +15,7 @@ import type { DesktopWindowHost, DesktopProxyHost } from "@opencode/desktop/exte
 import extension from "../src/main/index"
 import { Effect, Schema } from "effect"
 import { copy } from "../src/shared/copy"
+import { channels } from "../src/shared/api"
 import {
   getContentView,
   getPrimaryWebContents,
@@ -85,8 +86,19 @@ async function main() {
   let imageEmpty = false
   let imageFailure = false
   let supportsWebfetch = true
+  let peerRefresh: Promise<void> | undefined
   const imageChanges: (string | null)[] = []
   const streams = new Set<ServerResponse>()
+  const agentSessionID = "ses_desktop_history"
+  const agentHistory = Array.from(
+    { length: 18 },
+    (_, index): SessionMessageInfo => ({
+      id: `msg_desktop_history_${String(index).padStart(2, "0")}`,
+      type: "user",
+      text: `Retained transcript message ${index}\n\n${"A saved message in the packaged agent transcript. ".repeat(14)}`,
+      time: { created: 1_700_000_000_000 + index },
+    }),
+  )
   const imageModels = [
     {
       ...Model.Info.default(Provider.ID.make("vipai"), Model.ID.make("gpt-image-2")),
@@ -113,10 +125,10 @@ async function main() {
   const api = createMockServerHandler({
     directory,
     project: { id: "proj_desktop_fixture", worktree: directory },
-    sessions: [],
+    sessions: [{ id: agentSessionID, title: "Packaged agent transcript", directory }],
     provider: { all: [], connected: [] },
     configEntries,
-    pageMessages: () => ({ items: [] }),
+    pageMessages: (id) => ({ items: id === agentSessionID ? agentHistory : [] }),
   })
   const unpaired = { state: "unpaired", origin: "", model: "", directory: "", workspace: "" }
   let nexus = unpaired
@@ -253,6 +265,8 @@ async function main() {
       response.writeHead(204).end()
       return
     }
+    if (peerRefresh && request.method === "GET" && request.url?.split("?")[0] === "/api/config")
+      return response.writeHead(503).end()
     if (request.url?.startsWith("/api/")) {
       const chunks: Buffer[] = []
       for await (const chunk of request) chunks.push(Buffer.from(chunk))
@@ -289,10 +303,6 @@ async function main() {
   process.env.ELECTRON_PLM_MEETING_RENDERER_URL = origin + "/meeting/"
   delete process.env.ELECTRON_LOCAL_TWO_RENDERER_URL
   await mkdir(join(rendererRoot, "sigma-agents"), { recursive: true })
-  await writeFile(
-    join(rendererRoot, "sigma-agents/7777.html"),
-    "<!doctype html><title>7777</title><body>Main agent</body>",
-  )
   await writeFile(
     join(rendererRoot, "sigma-agents/plm-meeting.html"),
     "<!doctype html><title>PLM Meeting</title><body>Meeting agent</body>",
@@ -332,6 +342,15 @@ async function main() {
           storageKeys: { sessionID: "first.session", sessionDirectory: "first.directory", promptDraft: "first.draft" },
           suggestedQuestions: ["First question"],
           releaseWhenLostFocus: true,
+        },
+        {
+          type: "local",
+          id: "7777-retained",
+          title: "Retained 7777",
+          label: "7777",
+          html: "sigma-agents/7777.html",
+          localAgent: "7777",
+          skipDisplay: true,
         },
         {
           type: "local",
@@ -440,7 +459,11 @@ async function main() {
   const observedHost: typeof pluginHost = {
     ...pluginHost,
     call(request, caller) {
-      if (request.ipc === "sigmaagents.settings") settingsCalls.push({ window: caller.window, method: request.method })
+      if (request.ipc === "sigmaagents.settings") {
+        settingsCalls.push({ window: caller.window, method: request.method })
+        if (request.method === "getFetch" && peerRefresh)
+          return peerRefresh.then(() => pluginHost.call(request, caller))
+      }
       return pluginHost.call(request, caller)
     },
   }
@@ -458,11 +481,32 @@ async function main() {
     },
     configure: () => {},
   })
-  Object.entries(extension.ipc!(settingsHost)).forEach(([channel, handler]) => ipcMain.handle(channel, handler))
+  let pendingSiteInitialization: { connection: Promise<void>; observe(result: Promise<unknown>): void } | undefined
+  const extensionHandlers = extension.ipc!({
+    ...settingsHost,
+    async connection() {
+      if (pendingSiteInitialization) await pendingSiteInitialization.connection
+      return settingsHost.connection()
+    },
+  })
+  Object.entries(extensionHandlers).forEach(([channel, handler]) => {
+    if (channel !== channels.siteInitialization) return ipcMain.handle(channel, handler)
+
+    ipcMain.handle(channel, (event, ...args) => {
+      const result = Promise.resolve(handler(event, ...args))
+      pendingSiteInitialization?.observe(result)
+      return result
+    })
+  })
   ipcMain.handle("desktop-window-snapshot", () => ({ storage: {}, plugins: rendererBridge.plugins }))
   const commands: string[] = []
 
-  function create(id: string, primaryHtml = "index.html") {
+  function create(
+    id: string,
+    primaryHtml = "index.html",
+    beforeNetwork?: NonNullable<DesktopWindowHost["prepareNetwork"]>,
+    siteStorage: DesktopWindowHost["storage"] = storage,
+  ) {
     const win = new BrowserWindow({
       show: false,
       width: 1000,
@@ -491,7 +535,7 @@ async function main() {
       window: win,
       id,
       preloadRoot: directory,
-      storage,
+      storage: siteStorage,
       createRenderer(options) {
         renderers.push(options)
         const view = new WebContentsView({
@@ -535,6 +579,9 @@ async function main() {
         track(value)
       },
       prepareNetwork: async (contents) => {
+        await beforeNetwork?.(contents)
+        if (contents.isDestroyed()) return
+
         await contents.session.setProxy(getSessionProxyConfig(proxy.active, getProxyEnvironment(proxy.active, {})))
       },
       load: (value, html) => loadWebContents(value, html, { devURL: false }),
@@ -585,6 +632,202 @@ async function main() {
   async function loaded(contents: WebContents) {
     await until(async () => contents.getURL() && !contents.isLoadingMainFrame(), "renderer load")
   }
+
+  async function verifyRetainedAgent(bar: WebContents, active: () => WebContents) {
+    await active().executeJavaScript(`
+      localStorage.setItem("opencode.7777.session.id", ${JSON.stringify(agentSessionID)});
+      localStorage.setItem("opencode.7777.session.directory", ${JSON.stringify(directory)});
+    `)
+    const existing = new Set(streams)
+    const select = (id: string) => bar.executeJavaScript(`window.desktopTabs.select(${JSON.stringify(id)})`)
+    await select("7777-retained")
+    const renderer = active()
+    await loaded(renderer)
+    assert.equal(renderer.getURL().split("#")[0], "oc://renderer/sigma-agents/7777.html")
+    const row = '[data-timeline-row="UserMessage"][data-message-id="msg_desktop_history_17"]'
+    const viewport = '[data-slot="session-message-scroller"] [data-scrollable]'
+    await until(
+      () =>
+        renderer.executeJavaScript(`
+          Boolean(document.querySelector(${JSON.stringify(row)})?.textContent.includes("Retained transcript message 17"))
+        `),
+      "packaged agent restored the saved transcript",
+    )
+    await until(async () => [...streams].some((stream) => !existing.has(stream)), "packaged agent subscribed to SSE")
+    const assistantMessageID = "msg_desktop_live"
+    const session = { sessionID: agentSessionID, assistantMessageID }
+    const created = 1_700_000_000_020
+    const base = { created, location: { directory } }
+    const durable = { aggregateID: agentSessionID, version: 1 } as const
+    const send = (event: OpenCodeEvent) => {
+      streams.forEach((stream) => stream.write(`data: ${JSON.stringify(event)}\n\n`))
+    }
+    send({
+      ...base,
+      id: "evt_desktop_step",
+      type: "session.step.started",
+      durable: { ...durable, seq: 0 },
+      data: { ...session, started: created, agent: "7777", model: { id: "fixture", providerID: "fixture" } },
+    })
+    send({
+      ...base,
+      id: "evt_desktop_text",
+      type: "session.text.started",
+      durable: { ...durable, seq: 1 },
+      data: { ...session, ordinal: 0 },
+    })
+    send({
+      ...base,
+      id: "evt_desktop_delta_1",
+      type: "session.text.delta",
+      data: { ...session, ordinal: 0, delta: "The packaged agent is streaming" },
+    })
+    const assistantContains = (text: string) =>
+      renderer.executeJavaScript(
+        `document.querySelector(${JSON.stringify(viewport)}).textContent.includes(${JSON.stringify(text)})`,
+      )
+    await until(() => assistantContains("The packaged agent is streaming"), "live text reached the packaged transcript")
+    const scrollTop = await renderer.executeJavaScript(`
+      (() => {
+        const viewport = document.querySelector(${JSON.stringify(viewport)});
+        window.retainedRow = document.querySelector(${JSON.stringify(row)});
+        viewport.focus({ preventScroll: true });
+        viewport.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
+        viewport.scrollTop = Math.floor((viewport.scrollHeight - viewport.clientHeight) / 2);
+        return viewport.scrollTop;
+      })()
+    `)
+    assert(scrollTop > 0, "seeded transcript must overflow the viewport")
+    await select("local-two")
+    assert.notEqual(active(), renderer)
+    send({
+      ...base,
+      id: "evt_desktop_delta_2",
+      type: "session.text.delta",
+      data: { ...session, ordinal: 0, delta: " while hidden." },
+    })
+    await until(
+      () => assistantContains("The packaged agent is streaming while hidden."),
+      "retained agent consumed the next delta while hidden",
+    )
+    await select("7777-retained")
+    assert.equal(active(), renderer)
+    const restored = await renderer.executeJavaScript(`
+      ({
+        sameRow: document.querySelector(${JSON.stringify(row)}) === window.retainedRow,
+        scrollTop: document.querySelector(${JSON.stringify(viewport)}).scrollTop,
+      })
+    `)
+    assert.equal(restored.sameRow, true)
+    assert(Math.abs(restored.scrollTop - scrollTop) <= 1, "tab switch preserved the transcript scroll position")
+    console.info("Packaged 7777 transcript: saved history, hidden streaming, row identity, and scroll retained")
+  }
+
+  async function verifyInitialPreparation() {
+    const preparation = () => ({
+      started: Promise.withResolvers<WebContents>(),
+      finish: Promise.withResolvers<void>(),
+    })
+    for (const tab of ["site", "nexus-ui"]) {
+      const attempts = [preparation(), preparation(), preparation()] as const
+      const [first, retry, closed] = attempts
+      let next = 0
+      let cookieReads = 0
+      const fixture = create(
+        `preparation-${tab}`,
+        "local-two/index.html",
+        (contents) => {
+          const attempt = attempts[next++]
+          assert(attempt, "unexpected preparation attempt")
+          attempt.started.resolve(contents)
+          return attempt.finish.promise
+        },
+        {
+          ...storage,
+          get(namespace, key) {
+            if (namespace === "opencode.desktop-tab-cookies" && ++cookieReads === 1)
+              throw new Error("fixture cookie storage read failed")
+
+            return storage.get(namespace, key)
+          },
+        },
+      )
+      const busy = (value: boolean) =>
+        fixture.bar.executeJavaScript(`document.querySelector('#reload').getAttribute('aria-busy') === '${value}'`)
+      const select = (id: string) => fixture.bar.executeJavaScript(`window.desktopTabs.select(${JSON.stringify(id)})`)
+
+      try {
+        await loaded(fixture.bar)
+        await select(tab)
+        if (tab === "site") {
+          await until(
+            () =>
+              fixture.bar.executeJavaScript(
+                `document.querySelector('#reload').title === ${JSON.stringify(copy.pageLoadFailed)}`,
+              ),
+            "cookie restore failure offers retry",
+          )
+          assert.equal(next, 0, "network preparation waits for cookie restoration")
+          assert.equal(cookieReads, 1)
+          await fixture.bar.executeJavaScript("window.desktopTabs.reload()")
+        }
+        const view = await first.started.promise
+        const closeListeners = view.listenerCount("destroyed")
+        assert.equal(view.getURL(), "")
+        await until(() => busy(true), `${tab} load is pending during preparation`)
+        await fixture.bar.executeJavaScript("window.desktopTabs.reload()")
+        assert.equal(next, 1, "reload does not start a second preparation")
+
+        first.finish.reject(new Error("fixture preparation failed"))
+        await until(
+          () =>
+            fixture.bar.executeJavaScript(
+              `document.querySelector('#reload').title === ${JSON.stringify(copy.pageLoadFailed)}`,
+            ),
+          `${tab} preparation failure offers retry`,
+        )
+        assert.equal(await busy(false), true)
+        assert.equal(view.getURL(), "")
+
+        await fixture.bar.executeJavaScript("window.desktopTabs.reload()")
+        assert.equal(await retry.started.promise, view)
+        if (tab === "site") {
+          assert.equal(cookieReads, 2, "network retry reuses the completed cookie restore")
+          assert.equal(view.listenerCount("destroyed"), closeListeners)
+        }
+        await until(() => busy(true), `${tab} retry reenters preparation`)
+        retry.finish.resolve()
+        await loaded(view)
+        await until(
+          () =>
+            fixture.bar.executeJavaScript(
+              `document.querySelector('#reload').title === ${JSON.stringify(copy.reload)} &&
+               document.querySelector('#reload').getAttribute('aria-busy') === 'false'`,
+            ),
+          `${tab} initial navigation settled after preparation`,
+        )
+
+        await select("opencode")
+        await select(tab)
+        const retiring = await closed.started.promise
+        if (tab === "site") assert.equal(cookieReads, 3, "last owner closing releases the cookie restore")
+
+        let navigations = 0
+        retiring.on("did-start-navigation", () => navigations++)
+        const destroyed = new Promise<void>((resolve) => retiring.once("destroyed", resolve))
+        await select("opencode")
+        await destroyed
+        closed.finish.resolve()
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        assert.equal(navigations, 0)
+        assert.equal(fixture.shell.active(), fixture.shell.primary)
+      } finally {
+        attempts.forEach((attempt) => attempt.finish.resolve())
+        await fixture.dispose()
+      }
+    }
+  }
+
   try {
     const config = await readFile(join(directory, "sigmaagents.jsonc"), "utf8")
 
@@ -639,6 +882,7 @@ async function main() {
     storage.delete("plugin.sigmaagents", "nexus-native")
     await writeFile(join(directory, "sigmaagents.jsonc"), config)
     await extension.initialize!()
+    await verifyInitialPreparation()
     // Fixture windows are outside the application registry; start this entry before their initial snapshot.
     await pluginHost.reload("sigmaagents")
 
@@ -775,6 +1019,15 @@ async function main() {
     await loaded(settings)
     assert.equal(settings, first.shell.primary)
     assert.equal(first.shell.contentView!.getVisible(), true)
+    const generalSettings = () =>
+      settings.executeJavaScript(
+        "Boolean(document.querySelector('[data-action=settings-language]')?.checkVisibility())",
+      )
+    async function chooseSigmaSettings() {
+      await until(generalSettings, "gear opens General settings")
+      await settings.executeJavaScript("document.querySelector('button[data-value=sigmaagents]').click()")
+    }
+    await chooseSigmaSettings()
     await until(
       () =>
         settings.executeJavaScript("Boolean(document.querySelector('[data-testid=settings-screen] .sigma-settings'))"),
@@ -836,6 +1089,7 @@ async function main() {
     // The fixture records relaunch instead of quitting; reopening exercises the saved form.
     await settings.executeJavaScript("document.querySelector('.settings-back').click()")
     await first.bar.executeJavaScript("document.querySelector('#settings').click()")
+    await chooseSigmaSettings()
     await until(
       () => settings.executeJavaScript("document.querySelector('#proxy-url')?.value === 'http://127.0.0.1:7890'"),
       "saved proxy reopens",
@@ -961,6 +1215,22 @@ async function main() {
         ),
       "unsupported config write reports failure",
     )
+    const fetchRetryStart = settingsCalls.length
+    await settings.executeJavaScript("document.querySelector('#fetch-retry').click()")
+    await until(
+      () =>
+        settings.executeJavaScript(
+          "!document.querySelector('#fetch-retry').disabled && !document.querySelector('#fetch-status').textContent",
+        ),
+      "fetch retry rereads settings after the failed readback",
+    )
+    assert.deepEqual(methodsSince(fetchRetryStart), ["getFetch"])
+    assert.equal(
+      await settings.executeJavaScript(
+        "document.querySelector('#fetch-provider [data-slot=select-v2-value-text]').textContent",
+      ),
+      "Kimi",
+    )
     supportsWebfetch = true
     await settings.executeJavaScript("document.querySelector('#fetch-save').click()")
     await until(
@@ -1004,12 +1274,24 @@ async function main() {
     try {
       await loaded(peer.shell.primary)
       const fetchStart = settingsCalls.length
-      await peer.shell.primary.executeJavaScript(
-        "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'setFetch',input:'exa'})",
-      )
+      // Only the writer sees the failed readback. Let the peer read the committed value after recovery.
+      const recovery = Promise.withResolvers<void>()
+      peerRefresh = recovery.promise
+      try {
+        await assert.rejects(
+          () =>
+            peer.shell.primary.executeJavaScript(
+              "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'setFetch',input:'exa'})",
+            ),
+          /failed/,
+        )
+      } finally {
+        peerRefresh = undefined
+        recovery.resolve()
+      }
       await until(
         () => settings.executeJavaScript("document.querySelector('#fetch-effective').textContent === 'Exa'"),
-        "peer fetch save refreshes the open form",
+        "peer reads the saved fetch provider after the writer's readback fails",
       )
       assert.deepEqual(methodsSince(fetchStart), ["getFetch"])
       const index = settingsCalls.length
@@ -1043,6 +1325,7 @@ async function main() {
     assert.deepEqual(imageChanges, ["google-image/gemini-3-pro-image#detailed"])
     await settings.executeJavaScript("document.querySelector('.settings-back').click()")
     await first.bar.executeJavaScript("document.querySelector('#settings').click()")
+    await chooseSigmaSettings()
     await until(
       () => settings.executeJavaScript("document.querySelector('#image-model')?.textContent.includes('detailed')"),
       "saved image variant restored",
@@ -1160,6 +1443,7 @@ async function main() {
     )
     assert.equal(await settings.executeJavaScript("document.querySelector('#fetch-effective').textContent"), "Exa")
     console.info("Electron fixture: independent search and web fetch settings saved")
+
     first.win.show()
     await assert.rejects(
       () =>
@@ -1261,6 +1545,7 @@ async function main() {
     pending = undefined
     closing.resolve()
     await first.bar.executeJavaScript("document.querySelector('#settings').click()")
+    await chooseSigmaSettings()
     await until(
       () => settings.executeJavaScript("!(document.querySelector('#save')?.disabled ?? true)"),
       "settings reopen after cancelled read",
@@ -1300,12 +1585,7 @@ async function main() {
     assert.equal(first.shell.active(), first.shell.primary)
     assert.equal(first.shell.contentView!.getVisible(), true)
     assert(site.isDestroyed())
-    assert(commands.every((command) => command === "sigmaagents.settings"))
-    const originalSettings = () =>
-      first.shell.primary.executeJavaScript(
-        "Boolean(document.querySelector('[data-testid=settings-screen]')?.checkVisibility() && document.querySelector('[data-action=settings-language]'))",
-      )
-    await until(originalSettings, "original OpenCode settings content")
+    await until(generalSettings, "original OpenCode settings content")
     const screenshot = await capture(first.shell.primary)
     assert.equal(screenshot.isEmpty(), false)
     if (screenshots) await writeFile(join(screenshots, "opencode-settings.png"), screenshot.toPNG())
@@ -1337,7 +1617,7 @@ async function main() {
       "settings navigation after clearing search",
     )
     await settings.executeJavaScript("document.querySelector('button[data-value=general]').click()")
-    await until(originalSettings, "return from settings search")
+    await until(generalSettings, "return from settings search")
     for (const tab of ["opencode", "site"]) {
       await first.shell.primary.executeJavaScript(
         "[...document.querySelectorAll('[data-testid=settings-screen] button')].find(button => button.textContent.trim() === 'Back to app').click()",
@@ -1347,23 +1627,16 @@ async function main() {
         "return to app",
       )
       await first.bar.executeJavaScript(`window.desktopTabs.select('${tab}')`)
+      const before = settingsCalls.length
       await first.bar.executeJavaScript(
         "document.querySelector('#settings').click(); window.desktopTabs.action('subscribe')",
       )
       assert.equal(first.shell.active(), settings)
-      await until(
-        () =>
-          settings.executeJavaScript(
-            "document.querySelector('#provider [data-slot=select-v2-value-text]')?.textContent === 'Exa' && !(document.querySelector('#save')?.disabled ?? true)",
-          ),
-        "saved SigmaAgents settings",
-      )
-      await settings.executeJavaScript("document.querySelector('button[data-value=general]').click()")
-      await until(originalSettings, "original OpenCode settings after reopening")
-      assert.equal(first.shell.active(), first.shell.primary)
+      await until(generalSettings, "gear reopens General")
       assert.equal(first.shell.contentView!.getVisible(), true)
+      assert.deepEqual(methodsSince(before), [])
     }
-    console.info("Electron fixture: both settings pages reopen from OpenCode and web tabs")
+    console.info("Electron fixture: gear opens General from OpenCode and web tabs without loading SigmaAgents forms")
     for (const language of [
       {
         locale: "zh",
@@ -1431,6 +1704,7 @@ async function main() {
       const loading = Promise.withResolvers<void>()
       pending = loading.promise
       await first.bar.executeJavaScript("document.querySelector('#settings').click()")
+      await chooseSigmaSettings()
       await until(
         () =>
           settings.executeJavaScript(
@@ -1705,7 +1979,13 @@ async function main() {
     await loaded(first.shell.active())
     assert.equal(extension.rendererData!(first.shell.active()).localAgent, "7777")
     assert.equal(first.shell.active().getURL(), "oc://renderer/sigma-agents/7777.html")
-    assert.equal(await first.shell.active().executeJavaScript("document.title"), "7777")
+    await until(
+      () =>
+        first.shell
+          .active()
+          .executeJavaScript("Boolean(document.querySelector('[data-slot=session-message-scroller]'))"),
+      "packaged 7777 renderer initialized",
+    )
     await first.bar.executeJavaScript("window.desktopTabs.select('plm-meeting')")
     await loaded(first.shell.active())
     assert.notEqual(first.shell.active(), meeting)
@@ -1717,6 +1997,8 @@ async function main() {
       sessionDirectory: "meeting.directory",
       promptDraft: "meeting.draft",
     })
+
+    await verifyRetainedAgent(first.bar, first.shell.active)
     await settings.executeJavaScript(
       `window.fixtureRpc('PluginCall', ${JSON.stringify({
         ipc: "sigmaagents.settings",
@@ -1923,13 +2205,37 @@ async function main() {
         ),
       /plugin.caller.invalid/,
     )
-    await first.shell.active().loadURL("data:text/html,<body>Untrusted</body>")
+    const connectionGate = Promise.withResolvers<void>()
+    const initialization = Promise.withResolvers<{ result: Promise<unknown> }>()
+    pendingSiteInitialization = {
+      connection: connectionGate.promise,
+      observe: (result) => initialization.resolve({ result }),
+    }
+    const departingSite = first.shell.active()
+
+    try {
+      // Observe the handler in main because Chromium discards the page's pending IPC on navigation.
+      await departingSite.executeJavaScript("void window.api.awaitInitialization().catch(() => {})")
+      const { result } = await initialization.promise
+      const rejected = assert.rejects(result, /Invalid desktop tab (sender|origin)/)
+
+      await departingSite.loadURL("data:text/html,<body>Untrusted</body>")
+      connectionGate.resolve()
+      await rejected
+    } finally {
+      pendingSiteInitialization = undefined
+      connectionGate.resolve()
+    }
     await assert.rejects(
       () => first.shell.active().executeJavaScript("window.api.awaitInitialization()"),
       /Invalid desktop tab origin/,
     )
     await first.bar.executeJavaScript("window.desktopTabs.action('login')")
     assert.equal(commands.at(-1), "sso.login")
+    await assert.rejects(
+      () => first.shell.primary.executeJavaScript("window.desktopTabAccount.signIn({ username: 'fixture' })"),
+      /Invalid account request/,
+    )
     assert.equal(await first.shell.primary.executeJavaScript("window.desktopTabAccount.currentUser()"), null)
     assert.equal(await extension.request!(first.shell.primary, "account.current-user"), null)
     let stopped = false

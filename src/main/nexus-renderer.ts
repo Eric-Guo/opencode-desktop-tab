@@ -83,10 +83,15 @@ export function createNexusRenderer(
     event.preventDefault()
     host.openExternal(destination)
   })
-  void Promise.resolve(host.prepareNetwork?.(contents))
-    .then(() => {
-      if (!contents.isDestroyed()) return contents.loadURL(url)
-    })
-    .catch((error) => host.log("Nexus renderer load failed", error))
-  return { view, root, browser, url }
+  return {
+    view,
+    root,
+    browser,
+    url,
+    initial: {
+      url,
+      prepare: async () => host.prepareNetwork?.(contents),
+      log: (error: unknown) => host.log("Nexus renderer load failed", error),
+    },
+  }
 }

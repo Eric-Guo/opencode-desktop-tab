@@ -44,15 +44,15 @@ export function createSite(
   contents.on("did-navigate-in-page", (_event, url, main) => {
     if (main && isExternalTabURL(tab, url)) save(url)
   })
-  void restoreSession(contents, tab.partition, host.storage, host.log)
-    .then(async () => {
-      if (contents.isDestroyed()) return
-      await host.prepareNetwork?.(contents)
-
-      if (!contents.isDestroyed()) return contents.loadURL(saved && isExternalTabURL(tab, saved) ? saved : tab.url)
-    })
-    .catch((error) => {
-      if (!contents.isDestroyed()) host.log("external tab load failed", error)
-    })
-  return view
+  return {
+    view,
+    initial: {
+      url: saved && isExternalTabURL(tab, saved) ? saved : tab.url,
+      async prepare() {
+        await restoreSession(contents, tab.partition, host.storage, host.log)
+        if (!contents.isDestroyed()) await host.prepareNetwork?.(contents)
+      },
+      log: (error: unknown) => host.log("external tab load failed", error),
+    },
+  }
 }

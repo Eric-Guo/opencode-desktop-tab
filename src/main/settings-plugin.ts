@@ -8,6 +8,7 @@ import { Settings } from "../shared/settings"
 import type { SearchProvider } from "../shared/settings"
 import { forgetNativePairing, pairNative } from "./nexus-native"
 import { electronHttp, serviceClient, serviceEndpoint } from "./service-client"
+import type { ConfigWrite } from "./settings"
 
 export function setup(ctx: MainContext, host: DesktopExtensionServices, paired: (value: boolean) => void) {
   const config = Semaphore.makeUnsafe(1)
@@ -21,20 +22,20 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, paired: 
   })
   const run = <A, E>(effect: Effect.Effect<A, E, HttpClient.HttpClient>, signal: AbortSignal, mutation = false) =>
     Effect.runPromise(effect.pipe(electronHttp, Effect.timeout(mutation ? "60 seconds" : "30 seconds")), { signal })
-  const search = (provider?: SearchProvider) =>
+  const search = (write?: ConfigWrite<SearchProvider>) =>
     Effect.gen(function* () {
       const { searchSettings } = yield* Effect.promise(() => import("./settings"))
-      return yield* searchSettings(yield* endpoint(), app.getPath("home"), provider)
+      return yield* searchSettings(yield* endpoint(), app.getPath("home"), write)
     })
-  const webfetch = (provider?: ConfigWebFetch.Provider) =>
+  const webfetch = (write?: ConfigWrite<ConfigWebFetch.Provider>) =>
     Effect.gen(function* () {
       const { fetchSettings } = yield* Effect.promise(() => import("./settings"))
-      return yield* fetchSettings(yield* endpoint(), app.getPath("home"), provider)
+      return yield* fetchSettings(yield* endpoint(), app.getPath("home"), write)
     })
-  const image = (selection?: string | null) =>
+  const image = (write?: ConfigWrite<string | null>) =>
     Effect.gen(function* () {
       const { imageSettings } = yield* Effect.promise(() => import("./settings"))
-      return yield* imageSettings(yield* endpoint(), app.getPath("home"), selection)
+      return yield* imageSettings(yield* endpoint(), app.getPath("home"), write)
     })
   const nexus = Effect.gen(function* () {
     const client = yield* serviceClient(yield* endpoint())
@@ -50,21 +51,13 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, paired: 
   const provider = ctx.provide(Settings, {
     get: (_input, caller) => run(search(), caller.signal),
     set: (selection, caller) =>
-      run(
-        config.withPermit(search(selection).pipe(Effect.tap(() => notify("search", caller.window)))),
-        ctx.signal,
-        true,
-      ),
+      run(config.withPermit(search({ selection, onAccepted: notify("search", caller.window) })), ctx.signal, true),
     getFetch: (_input, caller) => run(webfetch(), caller.signal),
     setFetch: (selection, caller) =>
-      run(
-        config.withPermit(webfetch(selection).pipe(Effect.tap(() => notify("fetch", caller.window)))),
-        ctx.signal,
-        true,
-      ),
+      run(config.withPermit(webfetch({ selection, onAccepted: notify("fetch", caller.window) })), ctx.signal, true),
     getImage: (_input, caller) => run(image(), caller.signal),
     setImage: (selection, caller) =>
-      run(config.withPermit(image(selection).pipe(Effect.tap(() => notify("image", caller.window)))), ctx.signal, true),
+      run(config.withPermit(image({ selection, onAccepted: notify("image", caller.window) })), ctx.signal, true),
     getProxy: (_input, caller) =>
       run(
         Effect.promise(() => host.proxy?.get() ?? Promise.resolve(null)),

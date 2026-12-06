@@ -249,9 +249,9 @@ OpenCode, desktop-tab and thape-config revisions together.
 
 The **Nexus** section uses Electron safeStorage to encrypt the Human member token for the paired origin. The renderer receives connection status and the main-process bridge uses the token for Nexus requests. Disconnect revokes the service credential and removes the saved token.
 
-The sidebar settings control opens **SigmaAgents settings** inside OpenCode's original settings
-surface. The same page appears in the settings navigation and its search, web fetch, and proxy sections
-are indexed by settings search. Other OpenCode settings remain available in the same surface.
+The sidebar gear opens OpenCode Settings on the General page, just like the native Settings command.
+Choose **SigmaAgents settings** in the settings navigation, or use settings search to jump to its
+image model, search provider, web fetch, proxy, or Nexus controls.
 
 The build-time renderer extension contributes a GUI `SettingsPage` through the host's optional
 `DesktopRendererExtension.plugins` hook. It uses the upstream GUI plugin lifecycle, translations,
