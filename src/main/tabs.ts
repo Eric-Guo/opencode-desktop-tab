@@ -1,4 +1,5 @@
 import type { DesktopTab } from "./desktop-tabs"
+import { disposeAll } from "./dispose"
 import { initialState, selected, transition } from "./tab-machine"
 import type { Event } from "./tab-machine"
 
@@ -15,8 +16,18 @@ export function createTabController<View extends { setVisible(visible: boolean):
 ) {
   const views = new Map([["opencode", host.primary]])
   const current = { state: initialState() }
+  const release = (id: string) => {
+    const view = views.get(id)
+    views.delete(id)
+    if (view) host.release(view)
+  }
   const dispatch = (event: Event) => {
     const next = transition(current.state, event, tabs)
+    if (event.type === "dispose") {
+      current.state = next.state
+      return disposeAll(next.commands.map((command) => () => release(command.id)))
+    }
+
     // Commit selection only after the new view is attached.
     next.commands
       .filter((command) => command.type === "create")
@@ -43,11 +54,7 @@ export function createTabController<View extends { setVisible(visible: boolean):
     current.state = next.state
     next.commands.forEach((command) => {
       if (command.type === "show") views.forEach((view, id) => view.setVisible(id === command.id))
-      if (command.type === "release") {
-        const view = views.get(command.id)
-        views.delete(command.id)
-        if (view) host.release(view)
-      }
+      if (command.type === "release") release(command.id)
       if (command.type === "changed") {
         const tab = tabs.find((tab) => tab.id === command.id)
         if (tab) host.changed(tab)

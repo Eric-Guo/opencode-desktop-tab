@@ -25,7 +25,7 @@ const tabs: DesktopTab[] = [
     releaseWhenLostFocus: true,
   },
 ]
-function fixture(failure?: "attach" | "release") {
+function fixture(failure?: "attach" | "release" | "dispose") {
   const releases: string[] = []
   const creations: string[] = []
   const attachmentError = new Error("could not attach view")
@@ -44,10 +44,11 @@ function fixture(failure?: "attach" | "release") {
       return view(tab.id)
     },
     attach() {
-      if (failure && creations.length === 1) throw attachmentError
+      if ((failure === "attach" || failure === "release") && creations.length === 1) throw attachmentError
     },
     release(view) {
       releases.push(view.id)
+      if (failure === "dispose" && view === primary) throw new Error("could not close primary")
       if (failure === "release" && creations.length === 1) throw new Error("could not release view")
     },
     changed() {},
@@ -110,6 +111,17 @@ test("disposal is terminal: selecting or disposing again never reacquires a view
   expect(f.creations).toEqual(["site"])
   expect(f.releases).toEqual(["opencode", "site"])
   expect(f.controller.views()).toEqual([])
+})
+
+test("a failed release still drains every retained tab exactly once", () => {
+  const f = fixture("dispose")
+  f.controller.select("renderer")
+  f.controller.select("site")
+
+  expect(() => f.controller.dispose()).toThrow(AggregateError)
+  expect(f.controller.views()).toEqual([])
+  f.controller.dispose()
+  expect(f.releases).toEqual(["opencode", "renderer", "site"])
 })
 
 test.each(["attach", "release"] as const)("an attachment failure permits retry after an error in %s", (failure) => {

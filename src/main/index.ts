@@ -10,6 +10,7 @@ import { trackPageLoad } from "./page-load"
 import type { InitialPage } from "./page-load"
 import { loadSsoBearerApiKey, getCybrosCurrentUser, signInToThapeSso } from "./thape-sso"
 import { createTabController } from "./tabs"
+import { disposeAll } from "./dispose"
 import { configureEnvironment } from "./environment"
 import { localRendererOptions } from "./local-renderer"
 import { hasNativePairing } from "./nexus-native"
@@ -99,7 +100,7 @@ function createExtension() {
       const browser = options?.browser
       const contents = view.webContents
       const pageLoad = trackPageLoad(contents, sendState, options?.initial)
-      configureContextMenu(view, host)
+      const stopContextMenu = configureContextMenu(view, host)
       contents.on("did-navigate", sendState)
       contents.on("did-navigate-in-page", sendState)
 
@@ -117,12 +118,19 @@ function createExtension() {
           if (root !== view) view.setBounds({ ...bounds, x: 0, y: 0 })
         },
         release() {
-          pageLoad.dispose()
-          contents.off("did-navigate", sendState)
-          contents.off("did-navigate-in-page", sendState)
-          if (!win.isDestroyed()) win.contentView.removeChildView(root)
-          browser?.close()
-          if (!contents.isDestroyed()) contents.close({ waitForBeforeUnload: false })
+          disposeAll([
+            pageLoad.dispose,
+            stopContextMenu,
+            () => contents.off("did-navigate", sendState),
+            () => contents.off("did-navigate-in-page", sendState),
+            () => {
+              if (!win.isDestroyed()) win.contentView.removeChildView(root)
+            },
+            () => browser?.close(),
+            () => {
+              if (!contents.isDestroyed()) contents.close({ waitForBeforeUnload: false })
+            },
+          ])
         },
       }
     }
@@ -230,11 +238,19 @@ function createExtension() {
       active: () => controller.active().webContents,
       forget: () => host.storage.clear(namespace),
       dispose() {
-        stopPresentation?.()
-        refresh.delete(refreshWindow)
-        win.off("resize", layout)
-        controller.dispose()
-        if (!bar.webContents.isDestroyed()) bar.webContents.close({ waitForBeforeUnload: false })
+        try {
+          disposeAll([
+            () => stopPresentation?.(),
+            () => refresh.delete(refreshWindow),
+            () => win.off("resize", layout),
+            controller.dispose,
+            () => {
+              if (!bar.webContents.isDestroyed()) bar.webContents.close({ waitForBeforeUnload: false })
+            },
+          ])
+        } catch (error) {
+          host.log("Could not finish desktop tab window cleanup", error)
+        }
       },
     }
   }
@@ -265,7 +281,7 @@ function createExtension() {
   }
 
   function configureContextMenu(view: WebContentsView, host: DesktopWindowHost) {
-    contextMenu({
+    return contextMenu({
       window: view,
       showSaveImageAs: true,
       showLookUpSelection: false,
