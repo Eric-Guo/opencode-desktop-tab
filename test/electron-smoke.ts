@@ -302,11 +302,6 @@ async function main() {
   process.env.ELECTRON_7777_RENDERER_URL = origin + "/legacy/"
   process.env.ELECTRON_PLM_MEETING_RENDERER_URL = origin + "/meeting/"
   delete process.env.ELECTRON_LOCAL_TWO_RENDERER_URL
-  await mkdir(join(rendererRoot, "sigma-agents"), { recursive: true })
-  await writeFile(
-    join(rendererRoot, "sigma-agents/plm-meeting.html"),
-    "<!doctype html><title>PLM Meeting</title><body>Meeting agent</body>",
-  )
   await mkdir(join(rendererRoot, "local-two"))
   await writeFile(
     join(rendererRoot, "local-two/index.html"),
@@ -1990,7 +1985,15 @@ async function main() {
     await loaded(first.shell.active())
     assert.notEqual(first.shell.active(), meeting)
     assert.equal(first.shell.active().getURL(), "oc://renderer/sigma-agents/plm-meeting.html")
-    assert.equal(await first.shell.active().executeJavaScript("document.title"), "PLM Meeting")
+    await until(
+      () =>
+        first.shell
+          .active()
+          .executeJavaScript(
+            "Boolean(document.querySelector('.session-workspace [data-slot=session-message-scroller]'))",
+          ),
+      "packaged PLM meeting workspace initialized",
+    )
     assert.equal(extension.rendererData!(first.shell.active()).localAgent, "plm-meeting")
     assert.deepEqual(extension.rendererData!(first.shell.active()).storageKeys, {
       sessionID: "meeting.session",
