@@ -3,7 +3,7 @@ import type { Browser, createBrowserPane } from "@opencode/gui-plugins/browser/d
 import type { Embed, ServerEndpoint } from "@opencode/plugin/gui/main"
 import type { DesktopExtensionServices, DesktopWindowHost } from "@opencode/desktop/extension"
 import type { BrowserPaneAction, BrowserPaneBounds } from "@opencode/nexus-ui/browser-pane"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Exit, Option, Schema, Scope } from "effect"
 import { attachment, initialState, ready, snapshot, transition } from "./nexus-browser-machine"
 import type { Event } from "./nexus-browser-machine"
 import { electronHttp, serviceClient, serviceEndpoint } from "./service-client"
@@ -22,7 +22,7 @@ export function createNexusBrowser(
   const pages = new Map<string, string>()
   const lifetime = new AbortController()
   let state = initialState()
-  let pane: ReturnType<typeof createBrowserPane> | undefined
+  let binding: { pane: ReturnType<typeof createBrowserPane>; scope: Scope.Closeable } | undefined
   let refreshWork = Promise.resolve()
   let loading: string | undefined
   let bounds: BrowserPaneBounds = null
@@ -49,6 +49,7 @@ export function createNexusBrowser(
 
   function loadFocused() {
     const current = ready(state)
+    const pane = binding?.pane
     if (!pane || !visible || !bounds || !current) return
     const tabID = current.inventory.focusedTabID
     if (!tabID || loading === tabID || pages.has(tabID)) return
@@ -115,10 +116,14 @@ export function createNexusBrowser(
   }
 
   async function detach() {
-    const previous = pane
-    pane = undefined
+    const previous = binding
+    binding = undefined
     pages.clear()
-    await previous?.dispose()
+
+    if (previous)
+      await Effect.runPromise(Scope.close(previous.scope, Exit.void)).catch((error: unknown) =>
+        host.log("Could not close Nexus Browser", error),
+      )
   }
 
   async function connect(attempt: string) {
@@ -142,7 +147,7 @@ export function createNexusBrowser(
       },
       set: (value) => host.storage.set(STORAGE, "refs", String(value)),
     })
-    pane = createBrowserPane({
+    const pane = createBrowserPane({
       windows: { get: (id) => (host.window.id === id ? host.window : undefined), contents: () => contents },
       serverEndpoints: { get: (id) => (id === endpoint.id ? endpoint : undefined) },
       restore: {
@@ -184,6 +189,10 @@ export function createNexusBrowser(
             binding,
             reason: event.error === "browser.pane.replaced" ? "replaced" : "disconnected",
           })
+          // Let the pane finish emitting and releasing its binding before disposing its runtime.
+          queueMicrotask(() => {
+            if (!attachment(state)) void detach()
+          })
           return
         }
         const inventory = event.state
@@ -194,6 +203,15 @@ export function createNexusBrowser(
         loadFocused()
       },
     })
+    const scope = Scope.makeUnsafe()
+    Effect.runSync(
+      Scope.addFinalizer(
+        scope,
+        Effect.promise(() => pane.dispose()),
+      ),
+    )
+    binding = { pane, scope }
+    // The pane bounds registration and its finalizer rejects registration if this view closes first.
     await pane.register(host.window.id, target.binding, { server: endpoint.id, session: target.session })
   }
 
@@ -227,6 +245,7 @@ export function createNexusBrowser(
     },
     async command(action: BrowserPaneAction) {
       const current = ready(state)
+      const pane = binding?.pane
       if (!pane || !current) throw new Error("Browser unavailable")
 
       if (action.type === "open") {
@@ -249,7 +268,7 @@ export function createNexusBrowser(
     close() {
       dispatch({ type: "close" })
       lifetime.abort()
-      void detach().catch((error: Error) => host.log("Could not close Nexus Browser", error))
+      void detach()
     },
   }
 }

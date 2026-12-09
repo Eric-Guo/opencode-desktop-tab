@@ -134,6 +134,7 @@ async function main() {
   let nexus = unpaired
   const nexusBrowser = nexusBrowserFixture(directory)
   let holdDiscovery: ((response: ServerResponse) => void) | undefined
+  let holdBrowserSession: ((response: ServerResponse) => void) | undefined
   const server = createServer(async (request, response) => {
     response.setHeader("access-control-allow-origin", "*")
     response.setHeader("access-control-allow-headers", "*")
@@ -142,6 +143,8 @@ async function main() {
       return
     }
     if (holdDiscovery && request.url === "/api/experimental/nexus/extensions") return holdDiscovery(response)
+    if (holdBrowserSession && request.url?.split("?")[0] === "/api/session/ses_nexus_browser_fixture")
+      return holdBrowserSession(response)
     if (await nexusBrowser.handle(request, response)) return
     if (request.url?.startsWith("/api/experimental/nexus/")) {
       if (request.headers.authorization !== "Basic " + Buffer.from("opencode:fixture-password").toString("base64"))
@@ -2017,6 +2020,7 @@ async function main() {
     )
     await first.bar.executeJavaScript("window.desktopTabs.select('nexus-retained')")
     const retained = first.shell.active()
+    const nexusProtocol = retained.session.protocol
     await loaded(retained)
     const retainedRoot = first.win.contentView.children.find((root) =>
       root.children.some((view) => view instanceof WebContentsView && view.webContents === retained),
@@ -2134,6 +2138,7 @@ async function main() {
       assert.equal(await first.shell.active().executeJavaScript("localStorage.getItem('draft')"), null)
     }
     assert(nexus.isDestroyed())
+    assert(nexusProtocol.isProtocolHandled("oc"), "the retained Nexus tab still owns the shared protocol")
     await until(
       async () => !nexusBrowser.attached() && restoredPage.isDestroyed(),
       "Nexus Browser detaches with the tab",
@@ -2248,6 +2253,15 @@ async function main() {
       },
     })
     assert(stopped)
+    const registrations: ServerResponse[] = []
+    holdBrowserSession = (response) => {
+      registrations.push(response)
+    }
+    await second.bar.executeJavaScript("window.desktopTabs.select('nexus-ui')")
+    const registering = second.shell.active()
+    await loaded(registering)
+    await registering.executeJavaScript("void window.nexusBrowser.refresh()")
+    const sessionRead = await until(async () => registrations[0], "Browser registration pending before its tab closes")
     const discoveries: ServerResponse[] = []
     holdDiscovery = (response) => {
       discoveries.push(response)
@@ -2267,7 +2281,9 @@ async function main() {
     assert(first.shell.primary.isDestroyed())
     assert(local.isDestroyed())
     assert(retained.isDestroyed())
+    assert(!nexusProtocol.isProtocolHandled("oc"), "the last Nexus tab releases the shared protocol")
     await until(async () => discoveries.every((response) => response.destroyed), "closing the tab cancels discovery")
+    await until(async () => sessionRead.destroyed, "closing the tab cancels pending Browser registration")
     assert.equal(discoveries.length, 1)
     assert(!first.win.contentView.children.includes(retainedRoot))
     assert(first.bar.isDestroyed())
