@@ -10,6 +10,7 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })))
 })
 
+// Loading the Vite config and building all renderer entries can exceed Bun's default timeout on CI.
 test("shares desktop and agent dependencies while preserving branch aliases, themes, and lazy imports", async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "desktop-tab-renderers-")))
   directories.push(directory)
@@ -95,4 +96,4 @@ test("shares desktop and agent dependencies while preserving branch aliases, the
 
     for (const id of shared) expect(html).toContain(`../${manifest[id]!.file}`)
   }
-})
+}, 30_000)
