@@ -52,14 +52,17 @@ export function createTabController<View extends { setVisible(visible: boolean):
         views.set(command.id, view)
       })
     current.state = next.state
-    next.commands.forEach((command) => {
-      if (command.type === "show") views.forEach((view, id) => view.setVisible(id === command.id))
-      if (command.type === "release") release(command.id)
-      if (command.type === "changed") {
-        const tab = tabs.find((tab) => tab.id === command.id)
-        if (tab) host.changed(tab)
-      }
-    })
+    try {
+      next.commands.forEach((command) => {
+        if (command.type === "show") views.forEach((view, id) => view.setVisible(id === command.id))
+        if (command.type === "release") release(command.id)
+      })
+    } finally {
+      // Layout, focus and the rail follow the committed selection even if the old view failed to close.
+      const change = next.commands.find((command) => command.type === "changed")
+      const tab = change && tabs.find((tab) => tab.id === change.id)
+      if (tab) host.changed(tab)
+    }
   }
   return {
     id: () => selected(current.state),

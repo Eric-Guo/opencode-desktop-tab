@@ -25,9 +25,10 @@ const tabs: DesktopTab[] = [
     releaseWhenLostFocus: true,
   },
 ]
-function fixture(failure?: "attach" | "release" | "dispose") {
+function fixture(failure?: "attach" | "release" | "dispose" | "blur") {
   const releases: string[] = []
   const creations: string[] = []
+  const changes: string[] = []
   const attachmentError = new Error("could not attach view")
   const view = (id: string) => ({
     id,
@@ -48,12 +49,15 @@ function fixture(failure?: "attach" | "release" | "dispose") {
     },
     release(view) {
       releases.push(view.id)
+      if (failure === "blur" && view.id === "site") throw new Error("could not close site")
       if (failure === "dispose" && view === primary) throw new Error("could not close primary")
       if (failure === "release" && creations.length === 1) throw new Error("could not release view")
     },
-    changed() {},
+    changed(tab) {
+      changes.push(tab.id)
+    },
   })
-  return { controller, primary, creations, releases }
+  return { controller, primary, creations, releases, changes }
 }
 test("hidden primary stays available for settings; sites are lazy and released on blur", () => {
   const f = fixture()
@@ -122,6 +126,17 @@ test("a failed release still drains every retained tab exactly once", () => {
   expect(f.controller.views()).toEqual([])
   f.controller.dispose()
   expect(f.releases).toEqual(["opencode", "renderer", "site"])
+})
+
+test("a failed blur release still shows and announces the committed tab exactly once", () => {
+  const f = fixture("blur")
+  f.controller.select("site")
+
+  expect(() => f.controller.select("renderer")).toThrow("could not close site")
+  expect(f.controller.active()).toMatchObject({ id: "renderer", visible: true })
+  expect(f.changes).toEqual(["site", "renderer"])
+  f.controller.dispose()
+  expect(f.releases).toEqual(["site", "opencode", "renderer"])
 })
 
 test.each(["attach", "release"] as const)("an attachment failure permits retry after an error in %s", (failure) => {
