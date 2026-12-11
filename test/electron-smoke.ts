@@ -1177,8 +1177,54 @@ async function main() {
       "older host proxy fallback",
     )
     settingsHost.proxy = proxyHost
+    await settings.executeJavaScript("document.querySelector('#proxy-retry').click()")
+    const proxyRestartPending = () =>
+      settings.executeJavaScript(
+        "Boolean(document.querySelector('#proxy-restart')) && !document.querySelector('#proxy-retry').disabled",
+      )
+    await until(proxyRestartPending, "proxy capability restored with a pending restart")
+    await openSelect(settings, "#proxy-mode [data-component=select-v2]")
     await settings.executeJavaScript(
-      "window.fixtureRpc('PluginCall',{ipc:'sigmaagents.settings',method:'setProxy',input:{mode:'default'}}).then(() => document.querySelector('#proxy-retry').click())",
+      `[...document.querySelectorAll('[role=option]')].find(option => option.textContent.trim() === ${JSON.stringify(copy.proxyDefault)}).click()`,
+    )
+    const saveStarted = Promise.withResolvers<void>()
+    const finishSave = Promise.withResolvers<void>()
+    settingsHost.proxy = {
+      ...proxyHost,
+      async set(input) {
+        saveStarted.resolve()
+        await finishSave.promise
+        return proxyHost.set(input)
+      },
+    }
+
+    try {
+      await settings.executeJavaScript("document.querySelector('#proxy-save').click()")
+      await saveStarted.promise
+      await settings.executeJavaScript("document.querySelector('.settings-back').click()")
+      await first.bar.executeJavaScript("document.querySelector('#settings').click()")
+      await chooseSigmaSettings()
+      await until(proxyRestartPending, "reopened proxy form reads the settings before the save")
+      finishSave.resolve()
+      await until(
+        () =>
+          settings.executeJavaScript(
+            "document.querySelector('#proxy-retry')?.disabled === false && !document.querySelector('#proxy-restart')",
+          ),
+        "reopened proxy form refreshes after its previous save completes",
+      )
+    } finally {
+      finishSave.resolve()
+      settingsHost.proxy = proxyHost
+    }
+    // The reopened form kept its draft. Save it in this page before testing later updates from other windows.
+    await settings.executeJavaScript("document.querySelector('#proxy-save').click()")
+    await until(
+      () =>
+        settings.executeJavaScript(
+          "document.querySelector('#proxy-save').disabled && !document.querySelector('#proxy-retry').disabled",
+        ),
+      "proxy reset draft is saved",
     )
     failure = false
     await settings.executeJavaScript("document.querySelector('#retry').click()")

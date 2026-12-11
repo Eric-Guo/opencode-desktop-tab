@@ -3,7 +3,7 @@ import type { HttpClient } from "effect/http"
 import { Effect, Semaphore } from "effect"
 import type { DesktopExtensionServices } from "@opencode/desktop/extension"
 import type { ConfigWebFetch } from "@opencode/schema/config/webfetch"
-import type { MainContext } from "@opencode/plugin/gui/main"
+import type { Caller, MainContext } from "@opencode/plugin/gui/main"
 import { Settings } from "../shared/settings"
 import type { SearchProvider } from "../shared/settings"
 import { forgetNativePairing, pairNative } from "./nexus-native"
@@ -41,23 +41,24 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, paired: 
     const client = yield* serviceClient(yield* endpoint())
     return client.experimental.nexus
   })
-  const notify = (section: typeof Settings.spec.events.changed.Type, origin: number) =>
+  const notify = (section: typeof Settings.spec.events.changed.Type, caller: Caller) =>
     Effect.sync(() => {
+      // A reopened page needs the event if its previous call can no longer receive the result.
       ctx.windows
         .list()
-        .filter((window) => window.id !== origin)
+        .filter((window) => window.id !== caller.window || caller.signal.aborted)
         .forEach((window) => provider.emit("changed", section, window.id))
     })
   const provider = ctx.provide(Settings, {
     get: (_input, caller) => run(search(), caller.signal),
     set: (selection, caller) =>
-      run(config.withPermit(search({ selection, onAccepted: notify("search", caller.window) })), ctx.signal, true),
+      run(config.withPermit(search({ selection, onAccepted: notify("search", caller) })), ctx.signal, true),
     getFetch: (_input, caller) => run(webfetch(), caller.signal),
     setFetch: (selection, caller) =>
-      run(config.withPermit(webfetch({ selection, onAccepted: notify("fetch", caller.window) })), ctx.signal, true),
+      run(config.withPermit(webfetch({ selection, onAccepted: notify("fetch", caller) })), ctx.signal, true),
     getImage: (_input, caller) => run(image(), caller.signal),
     setImage: (selection, caller) =>
-      run(config.withPermit(image({ selection, onAccepted: notify("image", caller.window) })), ctx.signal, true),
+      run(config.withPermit(image({ selection, onAccepted: notify("image", caller) })), ctx.signal, true),
     getProxy: (_input, caller) =>
       run(
         Effect.promise(() => host.proxy?.get() ?? Promise.resolve(null)),
@@ -67,7 +68,7 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, paired: 
       run(
         proxy.withPermit(
           Effect.promise(() => host.proxy?.set(settings) ?? Promise.resolve(null)).pipe(
-            Effect.tap((result) => (result?.ok ? notify("proxy", caller.window) : Effect.void)),
+            Effect.tap((result) => (result?.ok ? notify("proxy", caller) : Effect.void)),
           ),
         ),
         ctx.signal,
@@ -90,7 +91,7 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, paired: 
               Effect.catchTag("NativeFailure", (failure) => Effect.fail(new Error(ctx.t(failure.reason)))),
             )
             paired(true)
-            yield* notify("nexus", caller.window)
+            yield* notify("nexus", caller)
             return status
           }),
         ),
@@ -105,7 +106,7 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, paired: 
             const status = yield* service.disconnect()
             forgetNativePairing(ctx.storage)
             paired(false)
-            yield* notify("nexus", caller.window)
+            yield* notify("nexus", caller)
             return status
           }),
         ),

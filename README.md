@@ -24,8 +24,9 @@ conversation UI stays in the separate agent renderer packages.
 Settings sections use pure request machines and window-local plugin memory. Non-secret edits survive closing
 settings and reconnecting the plugin; passwords and member tokens are cleared when their form closes. Reads follow
 the caller's lifetime. Accepted writes finish under the main plugin's lifetime, with serialized configuration and
-Nexus changes and bounded request deadlines. Typed change events refresh the other windows. Each rail reads native
-pairing presence from SQLite when its window opens. Pairing and disconnecting update the open rails immediately.
+Nexus changes and bounded request deadlines. Typed change events refresh the other windows and the originating
+window if its call was cancelled before the write completed. Each rail reads native pairing presence from SQLite
+when its window opens. Pairing and disconnecting update the open rails immediately.
 
 The agent rail is a Solid entry in the combined renderer build, still served as `desktop-tab/tabbar.html` through
 its isolated preload. Current API 1 hosts provide optional `connection` and `presentation` capabilities: presentation
@@ -259,12 +260,11 @@ and the app's theme and font roles. It remains bundled with the desktop distribu
 plugin configuration or installation is needed. Release this extension with a host that supports
 bundled renderer plugins. The base desktop remains unchanged when the extension is absent.
 
-The primary renderer's sandboxed preload exposes narrow search, web fetch, and proxy operations. Main accepts
-these calls only from the registered primary renderer's top-level frame at its initial bundled URL;
-external tabs, other bundled agents, and navigated contents cannot save settings. Main uses the existing
-`websearch.providers`, `config.get`, and `experimental.config.update` APIs and returns only provider
-metadata and settings values with their configuration sources. The IPC never accepts an arbitrary config patch, file path,
-or HTTP endpoint.
+Search, web fetch, and other settings use the typed GUI plugin IPC contract. The host authorizes calls
+from each window's registered primary renderer at a trusted renderer URL and validates payloads against
+the plugin's schemas. Main uses the existing `websearch.providers`, `config.get`, and
+`experimental.config.update` APIs and returns provider metadata and settings values with their configuration
+sources. Each setting has a dedicated operation with a fixed payload.
 
 Search choices patch `websearch.provider` in the standard user's `opencode.jsonc` (normally
 `~/.config/opencode/opencode.jsonc`), preserving comments and unrelated fields. They do not write
@@ -301,11 +301,11 @@ the service's proxy environment and honor it according to their own proxy suppor
 works while the service is unavailable and preserves unsaved input when focus returns. Older hosts
 without the capability show an unavailable message while keeping search settings usable.
 
-The host prepares each Electron session before its first navigation through `prepareNetwork`;
-extensions must await this callback before loading external views. The primary renderer preload
-exposes only proxy get/save/restart operations, with the same sender and origin checks as search
-settings. Run `bun run test:electron --proxy` for the focused proxy fixture without native screenshot
-or image-saving checks. Chinese terminology was cross-checked against
+The host prepares each Electron session before its first navigation through `prepareNetwork`.
+Extensions must await this callback before loading external views. Proxy get, save, and restart
+use the same GUI plugin IPC authorization as search settings. Run `bun run test:electron --proxy`
+for the focused proxy fixture without native screenshot or image-saving checks. Chinese terminology
+was cross-checked against
 [Firefox connection settings](https://github.com/mozilla-l10n/firefox-l10n/blob/main/zh-CN/browser/browser/preferences/connection.ftl)
 and [VS Code](https://github.com/microsoft/vscode-loc/blob/main/i18n/vscode-language-pack-zh-hans/translations/main.i18n.json);
 HTTP, HTTPS, URL, and SOCKS5 remain protocol names.
