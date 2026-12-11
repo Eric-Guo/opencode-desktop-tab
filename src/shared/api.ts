@@ -1,3 +1,4 @@
+import type { DesktopPanelPresentation } from "@opencode/desktop/extension"
 import type { copy } from "./copy"
 import type { Credentials, TabRequest, TabsState } from "./schema"
 
@@ -27,6 +28,10 @@ export type ExternalTabAPI = {
   getCybrosCurrentUser(): Promise<CybrosCurrentUser>
 }
 
+export type RailMessage =
+  | { type: "tabs"; state: TabsState }
+  | { type: "presentation"; presentation: DesktopPanelPresentation }
+
 export type RailAPI = {
   platform: string
   copy: typeof copy
@@ -35,5 +40,5 @@ export type RailAPI = {
   forward(): Promise<void>
   reload(): Promise<void>
   action(action: Extract<TabRequest["action"], "settings" | "login" | "help">): Promise<void>
-  subscribe(callback: (state: TabsState) => void): () => void
+  subscribe(callback: (message: RailMessage) => void): () => void
 }

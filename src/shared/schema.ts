@@ -8,16 +8,6 @@ export const AgentStorageKeys = Schema.Struct({
 export type AgentStorageKeys = typeof AgentStorageKeys.Type
 
 export const TabsState = Schema.Struct({
-  presentation: Schema.optional(
-    Schema.Struct({
-      mode: Schema.Literals(["light", "dark"]),
-      locale: Schema.String,
-      motion: Schema.optional(Schema.Literals(["reduce", "full"])),
-      direction: Schema.Literals(["ltr", "rtl"]),
-      variables: Schema.Record(Schema.String, Schema.String),
-      stylesheets: Schema.Array(Schema.String),
-    }),
-  ),
   active: Schema.String,
   ssoConfigured: Schema.Boolean,
   tabs: Schema.Array(

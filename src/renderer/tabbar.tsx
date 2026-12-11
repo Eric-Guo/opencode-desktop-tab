@@ -1,4 +1,4 @@
-import { For, Show, createMemo, onCleanup } from "solid-js"
+import { For, Show, createMemo, createSignal, onCleanup } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { Loader } from "@opencode/ui/loader"
 import { render } from "solid-js/web"
@@ -22,39 +22,56 @@ function Rail() {
     tabs: [],
     navigation: { canGoBack: false, canGoForward: false },
   })
-  const copy = createMemo(() => railCopy(state.presentation?.locale ?? "en"))
+  const [locale, setLocale] = createSignal("en")
+  const copy = createMemo(() => railCopy(locale()))
+  const root = document.documentElement
+  const variables = new Set<string>()
   const sheets = new Map<string, HTMLLinkElement>()
   document.body.dataset.platform = api.platform
   onCleanup(
-    api.subscribe((next) => {
-      const presentation = next.presentation
-      if (presentation) {
-        const root = document.documentElement
-        root.style.colorScheme = presentation.mode
-        root.dataset.colorScheme = presentation.mode
-        root.dataset.motion = presentation.motion ?? "full"
-        root.lang = presentation.locale
-        root.dir = presentation.direction
-        Object.entries(presentation.variables).forEach(([key, value]) => root.style.setProperty(key, value))
-        presentation.stylesheets.forEach((href) => {
-          if (sheets.has(href)) return
-          const link = document.createElement("link")
-          link.rel = "stylesheet"
-          link.href = href
-          document.head.prepend(link)
-          sheets.set(href, link)
-        })
-        sheets.forEach((link, href) => {
-          if (presentation.stylesheets.includes(href)) return
-          link.remove()
-          sheets.delete(href)
-        })
+    api.subscribe((message) => {
+      if (message.type === "tabs") {
+        // Reconcile by id so navigation updates preserve the focused tab's DOM node.
+        setState(reconcile(message.state))
+        return
       }
-      // Reconcile by id: navigation updates preserve the focused tab's DOM node.
-      setState(reconcile(next))
+
+      const presentation = message.presentation
+      root.style.colorScheme = presentation.mode
+      root.dataset.colorScheme = presentation.mode
+      root.dataset.motion = presentation.motion ?? "full"
+      root.lang = presentation.locale
+      root.dir = presentation.direction
+      setLocale(presentation.locale)
+
+      variables.forEach((key) => {
+        if (Object.hasOwn(presentation.variables, key)) return
+        root.style.removeProperty(key)
+        variables.delete(key)
+      })
+      Object.entries(presentation.variables).forEach(([key, value]) => {
+        root.style.setProperty(key, value)
+        variables.add(key)
+      })
+      presentation.stylesheets.forEach((href) => {
+        if (sheets.has(href)) return
+        const link = document.createElement("link")
+        link.rel = "stylesheet"
+        link.href = href
+        document.head.prepend(link)
+        sheets.set(href, link)
+      })
+      sheets.forEach((link, href) => {
+        if (presentation.stylesheets.includes(href)) return
+        link.remove()
+        sheets.delete(href)
+      })
     }),
   )
-  onCleanup(() => sheets.forEach((link) => link.remove()))
+  onCleanup(() => {
+    variables.forEach((key) => root.style.removeProperty(key))
+    sheets.forEach((link) => link.remove())
+  })
 
   return (
     <main class="agent-rail">

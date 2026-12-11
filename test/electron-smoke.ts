@@ -15,7 +15,7 @@ import type { DesktopWindowHost, DesktopProxyHost } from "@opencode/desktop/exte
 import extension from "../src/main/index"
 import { Effect, Schema } from "effect"
 import { copy } from "../src/shared/copy"
-import { channels } from "../src/shared/api"
+import { channels, type RailMessage } from "../src/shared/api"
 import {
   getContentView,
   getPrimaryWebContents,
@@ -756,6 +756,31 @@ async function main() {
 
       try {
         await loaded(fixture.bar)
+
+        await fixture.bar.executeJavaScript(`
+          window.railMessages = [];
+          window.stopRailMessages = window.desktopTabs.subscribe((message) => window.railMessages.push(message));
+          undefined;
+        `)
+        await until(
+          () => fixture.bar.executeJavaScript("window.railMessages.some(message => message.type === 'tabs')"),
+          "rail subscriber receives tabs before presentation is available",
+        )
+
+        // The plain primary cannot publish a second appearance while navigation is in progress.
+        presentationFor(fixture.win).set({
+          mode: "light",
+          locale: "en",
+          direction: "ltr",
+          variables: {},
+          stylesheets: [],
+        })
+        await until(
+          () => fixture.bar.executeJavaScript("window.railMessages.some(message => message.type === 'presentation')"),
+          "rail subscriber receives a presentation update",
+        )
+        await fixture.bar.executeJavaScript("window.railMessages.length = 0")
+
         await select(tab)
         if (tab === "site") {
           await until(
@@ -803,6 +828,20 @@ async function main() {
                document.querySelector('#reload').getAttribute('aria-busy') === 'false'`,
             ),
           `${tab} initial navigation settled after preparation`,
+        )
+        const messages: RailMessage[] = await fixture.bar.executeJavaScript(
+          "window.stopRailMessages(); window.railMessages",
+        )
+        assert(
+          messages.some(
+            (message) =>
+              message.type === "tabs" && message.state.active === tab && message.state.navigation.load === "ready",
+          ),
+          `rail subscriber receives ${tab} navigation completion`,
+        )
+        assert(
+          messages.every((message) => message.type === "tabs" && !("presentation" in message.state)),
+          `${tab} navigation sends only tab state`,
         )
 
         await select("opencode")
@@ -935,21 +974,51 @@ async function main() {
       true,
     )
     const presentation = presentationFor(first.win).get()!
-    await first.shell.primary.executeJavaScript(
-      `window.fixtureRpc('WindowSetPanelPresentation', ${JSON.stringify({ mode: "dark", locale: "en", direction: "ltr", variables: { "--text-base": "rgb(11, 22, 33)", "--unexpected": "discard" }, stylesheets: ["oc://other/assets/untrusted.css"] })})`,
-    )
+    const setRailPresentation = (value: typeof presentation) =>
+      first.shell.primary.executeJavaScript(`window.fixtureRpc('WindowSetPanelPresentation', ${JSON.stringify(value)})`)
+    await writeFile(join(rendererRoot, "rail-fixture.css"), ":root { --rail-fixture: active; }")
+    await setRailPresentation({
+      mode: "dark",
+      locale: "zh",
+      motion: "reduce",
+      direction: "rtl",
+      variables: { "--text-base": "rgb(11, 22, 33)", "--unexpected": "discard" },
+      stylesheets: ["oc://renderer/rail-fixture.css", "oc://other/assets/untrusted.css"],
+    })
     assert.equal(presentationFor(first.win).get()?.variables["--unexpected"], undefined)
-    assert.deepEqual(presentationFor(first.win).get()?.stylesheets, [])
+    assert.deepEqual(presentationFor(first.win).get()?.stylesheets, ["oc://renderer/rail-fixture.css"])
+    const hasRailPresentation = () =>
+      first.bar.executeJavaScript(`
+        (() => {
+          const root = document.documentElement
+          return root.style.colorScheme === 'dark' && root.dataset.motion === 'reduce' &&
+            root.lang === 'zh' && root.dir === 'rtl' && root.style.getPropertyValue('--text-base') === 'rgb(11, 22, 33)' &&
+            getComputedStyle(root).getPropertyValue('--rail-fixture').trim() === 'active'
+        })()
+      `)
+    await until(hasRailPresentation, "rail follows primary presentation")
+    assert.equal(await first.bar.executeJavaScript("document.activeElement === window.focusedTab"), true)
+
+    const railReloaded = new Promise<void>((resolve) => first.bar.once("did-finish-load", resolve))
+    first.bar.reload()
+    await railReloaded
+    await until(
+      async () =>
+        (await hasRailPresentation()) &&
+        (await first.bar.executeJavaScript("document.querySelector('#tabs [aria-current=page]')?.title === 'OpenCode'")),
+      "reloaded rail receives tabs and current presentation",
+    )
+    await setRailPresentation({ mode: "light", locale: "en", direction: "ltr", variables: {}, stylesheets: [] })
     await until(
       () =>
-        first.bar.executeJavaScript(
-          "getComputedStyle(document.documentElement).getPropertyValue('--text-base').trim() === 'rgb(11, 22, 33)'",
-        ),
-      "rail follows primary presentation",
+        first.bar.executeJavaScript(`
+          document.documentElement.dir === 'ltr' &&
+            document.documentElement.style.getPropertyValue('--text-base') === '' &&
+            !document.querySelector('link[href="oc://renderer/rail-fixture.css"]')
+        `),
+      "rail removes obsolete theme variables and stylesheets",
     )
-    await first.shell.primary.executeJavaScript(
-      `window.fixtureRpc('WindowSetPanelPresentation', ${JSON.stringify(presentation)})`,
-    )
+    await setRailPresentation(presentation)
 
     if (process.platform === "darwin") {
       first.win.showInactive()

@@ -2,7 +2,12 @@ import contextMenu from "electron-context-menu"
 import { copy } from "../shared/copy"
 import { app, net, View } from "electron"
 import type { WebContentsView } from "electron"
-import type { DesktopExtension, DesktopExtensionServices, DesktopWindowHost } from "@opencode/desktop/extension"
+import type {
+  DesktopExtension,
+  DesktopExtensionServices,
+  DesktopPanelPresentation,
+  DesktopWindowHost,
+} from "@opencode/desktop/extension"
 import { loadDesktopTabs } from "./desktop-tabs"
 import type { DesktopTabInitialization } from "./desktop-tabs"
 import { createSite } from "./site"
@@ -16,8 +21,7 @@ import { localRendererOptions } from "./local-renderer"
 import { hasNativePairing } from "./nexus-native"
 import { createNexusRenderer } from "./nexus-renderer"
 import definition from "../shared/plugin"
-import type { TabsState } from "../shared/schema"
-import { channels } from "../shared/api"
+import { channels, type RailMessage } from "../shared/api"
 import { createNativeIpc } from "./ipc"
 
 function createExtension() {
@@ -182,22 +186,32 @@ function createExtension() {
     const navigation = () => controller.active().webContents.navigationHistory
     function sendState() {
       if (bar.webContents.isDestroyed()) return
+      const active = controller.id()
+      if (!active) return
+
       bar.webContents.send(channels.railState, {
-        active: controller.id() ?? "opencode",
-        presentation: host.presentation?.get(),
-        tabs: tabs.map((tab) => ({
-          id: tab.id,
-          title: tab.title,
-          label: tab.label,
-          skipDisplay: tab.skipDisplay || (tab.type === "local" && tab.localNexus === true && !paired),
-        })),
-        ssoConfigured: Boolean(process.env.THAPE_SSO_BEARER_API_KEY?.trim()),
-        navigation: {
-          load: controller.active().pageLoad.phase(),
-          canGoBack: navigation().canGoBack(),
-          canGoForward: navigation().canGoForward(),
+        type: "tabs",
+        state: {
+          active,
+          tabs: tabs.map((tab) => ({
+            id: tab.id,
+            title: tab.title,
+            label: tab.label,
+            skipDisplay: tab.skipDisplay || (tab.type === "local" && tab.localNexus === true && !paired),
+          })),
+          ssoConfigured: Boolean(process.env.THAPE_SSO_BEARER_API_KEY?.trim()),
+          navigation: {
+            load: controller.active().pageLoad.phase(),
+            canGoBack: navigation().canGoBack(),
+            canGoForward: navigation().canGoForward(),
+          },
         },
-      } satisfies TabsState)
+      } satisfies RailMessage)
+    }
+    function sendPresentation(presentation: DesktopPanelPresentation) {
+      if (bar.webContents.isDestroyed()) return
+
+      bar.webContents.send(channels.railState, { type: "presentation", presentation } satisfies RailMessage)
     }
     function layout() {
       if (win.isDestroyed()) return
@@ -211,7 +225,12 @@ function createExtension() {
       role: "bar",
       request(request) {
         const action = request.action
-        if (action === "subscribe") return sendState()
+        if (action === "subscribe") {
+          sendState()
+          const presentation = host.presentation?.get()
+          if (presentation) sendPresentation(presentation)
+          return
+        }
         if (request.action === "select") return controller.select(request.value)
         if (action === "back" && navigation().canGoBack()) return navigation().goBack()
         if (action === "forward" && navigation().canGoForward()) return navigation().goForward()
@@ -224,7 +243,7 @@ function createExtension() {
           host.openExternal("https://plm.thape.com.cn/projects/opencode/wiki/01-shi-yong-shuo-ming")
       },
     })
-    const stopPresentation = host.presentation?.subscribe(sendState)
+    const stopPresentation = host.presentation?.subscribe(sendPresentation)
     const refreshWindow = (value?: boolean) => {
       if (value !== undefined) paired = value
       sendState()
