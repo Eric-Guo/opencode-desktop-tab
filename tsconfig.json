@@ -11,7 +11,7 @@
     "types": ["bun", "node", "electron", "vite/client"],
     "paths": {
       "@/*": ["../app/src/*"],
-      "#desktop-main-extension": ["../desktop/src/main/extension.ts"]
+      "#desktop-main-extension": ["../desktop-electron/src/main/extension.ts"]
     },
     "allowSyntheticDefaultImports": true
   },

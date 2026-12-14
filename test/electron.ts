@@ -11,7 +11,7 @@ try {
   await mkdir(join(directory, "renderer/desktop-tab"), { recursive: true })
   await Promise.all(
     ["proxy-cert.pem", "proxy-key.pem"].map((file) =>
-      cp(new URL(`../../desktop/test/fixture/${file}`, import.meta.url), join(directory, file)),
+      cp(new URL(`../../desktop-electron/test/fixture/${file}`, import.meta.url), join(directory, file)),
     ),
   )
   // Keep the production multi-entry pipeline: independent Bun builds hide shared-chunk failures in sandboxed preloads.
@@ -32,9 +32,9 @@ try {
     }),
   )
   const renderers = await Bun.spawn(
-    [process.execPath, join(extensionRoot, "../desktop/test/fixture/build-renderers.ts"), directory],
+    [process.execPath, join(extensionRoot, "../desktop-electron/test/fixture/build-renderers.ts"), directory],
     {
-      cwd: join(extensionRoot, "../desktop"),
+      cwd: join(extensionRoot, "../desktop-electron"),
       env: { ...process.env, OPENCODE_DESKTOP_EXTENSION: join(directory, "extension") },
       stdio: ["ignore", "inherit", "inherit"],
     },
@@ -62,12 +62,12 @@ try {
             path: join(extensionRoot, "src/main/index.ts"),
           }))
           build.onResolve({ filter: /^(electron-updater|lighthouse|@lydell\/node-pty)$/ }, (args) => ({
-            path: pathToFileURL(Bun.resolveSync(args.path, join(extensionRoot, "../desktop"))).href,
+            path: pathToFileURL(Bun.resolveSync(args.path, join(extensionRoot, "../desktop-electron"))).href,
             external: true,
           }))
           // Packaging externalizes this dependency to the host's version, not the extension's.
           build.onResolve({ filter: /^electron-context-menu$/ }, () => ({
-            path: pathToFileURL(Bun.resolveSync("electron-context-menu", join(extensionRoot, "../desktop"))).href,
+            path: pathToFileURL(Bun.resolveSync("electron-context-menu", join(extensionRoot, "../desktop-electron"))).href,
             external: true,
           }))
           build.onResolve({ filter: /^@playwright\/test$/ }, () => ({

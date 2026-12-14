@@ -2,8 +2,17 @@ import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 
 export function configureEnvironment(resourcesPath: string, packaged: boolean, env: NodeJS.ProcessEnv) {
-  const configured = env.OPENCODE_CONFIG_DIR?.trim()
   const bundled = join(resourcesPath, "thape-config")
+  const directory = env.OPENCODE_CONFIG_DIR?.trim()
+  // Existing shell profiles may still export the former Electron resources path.
+  const moved = directory && resolve(directory, "../../../desktop-electron/resources/thape-config")
+  const configured =
+    moved &&
+    directory &&
+    resolve(directory) === resolve(moved, "../../../desktop/resources/thape-config") &&
+    isDistributionDirectory(moved, bundled)
+      ? moved
+      : directory
   const distribution = configured && isDistributionDirectory(configured, bundled)
   env.OPENCODE_CONFIG_DEFAULTS_DIR = !packaged && distribution ? configured : bundled
   // A known distribution export supplies defaults, while arbitrary custom global directories retain precedence.

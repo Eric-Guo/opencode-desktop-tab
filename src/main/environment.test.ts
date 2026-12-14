@@ -37,10 +37,14 @@ test.each([true, false])(
   async (packaged) => {
     const root = await mkdtemp(join(tmpdir(), "desktop-tab-environment-"))
     try {
-      const source = join(root, "packages/desktop/resources/thape-config")
+      const source = join(root, "packages/desktop-electron/resources/thape-config")
       await mkdir(source, { recursive: true })
-      await Bun.write(join(root, "packages/desktop/package.json"), JSON.stringify({ name: "@opencode/desktop" }))
-      await Bun.write(join(root, "packages/desktop/electron.vite.config.ts"), "export default {}")
+      await Bun.write(join(root, "packages/desktop-electron/package.json"), JSON.stringify({ name: "@opencode/desktop" }))
+      await Bun.write(join(root, "packages/desktop-electron/electron.vite.config.ts"), "export default {}")
+      const legacy: NodeJS.ProcessEnv = { OPENCODE_CONFIG_DIR: join(root, "packages/desktop/resources/thape-config") }
+      configureEnvironment(join(root, "installed"), packaged, legacy)
+      expect(legacy.OPENCODE_CONFIG_DIR).toBeUndefined()
+      expect(legacy.OPENCODE_CONFIG_DEFAULTS_DIR).toBe(packaged ? join(root, "installed/thape-config") : source)
       await symlink(source, join(root, "alias"), process.platform === "win32" ? "junction" : "dir")
       for (const configured of [source, join(root, "alias"), join(root, "installed/thape-config")]) {
         const env: NodeJS.ProcessEnv = { OPENCODE_CONFIG_DIR: configured, UNRELATED: "keep" }
@@ -48,7 +52,7 @@ test.each([true, false])(
         expect(configureEnvironment(join(root, "installed"), packaged, env)).toBe(packaged ? bundled : configured)
         expect(env).toEqual({ OPENCODE_CONFIG_DEFAULTS_DIR: packaged ? bundled : configured, UNRELATED: "keep" })
       }
-      await Bun.write(join(root, "packages/desktop/package.json"), JSON.stringify({ name: "custom-package" }))
+      await Bun.write(join(root, "packages/desktop-electron/package.json"), JSON.stringify({ name: "custom-package" }))
       const custom: NodeJS.ProcessEnv = { OPENCODE_CONFIG_DIR: source }
       configureEnvironment(join(root, "installed"), packaged, custom)
       expect(custom.OPENCODE_CONFIG_DIR).toBe(source)

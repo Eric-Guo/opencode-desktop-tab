@@ -45,12 +45,12 @@ test.each([
       ),
     ),
     Bun.write(
-      join(directory, "desktop/package.json"),
+      join(directory, "desktop-electron/package.json"),
       JSON.stringify({ scripts: { prebuild: "bun prebuild.ts desktop-prebuild", build: "bun ../build.ts desktop" } }),
     ),
     Bun.write(
-      join(directory, "desktop/prebuild.ts"),
-      `import { buildExtension } from ${JSON.stringify(new URL("../../desktop/scripts/build-extension.ts", import.meta.url).pathname)}
+      join(directory, "desktop-electron/prebuild.ts"),
+      `import { buildExtension } from ${JSON.stringify(new URL("../../desktop-electron/script/build-extension.ts", import.meta.url).pathname)}
 await buildExtension()
 await import("../build.ts")
 `,

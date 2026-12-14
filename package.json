@@ -7,7 +7,7 @@
   "scripts": {
     "typecheck": "bun check --no-script",
     "test": "bun test ./src ./test",
-    "dev": "OPENCODE_DESKTOP_EXTENSION=../desktop-tab bun --cwd ../desktop dev",
+    "dev": "OPENCODE_DESKTOP_EXTENSION=../desktop-tab bun --cwd ../desktop-electron dev",
     "build:extension": "bun scripts/build.ts",
     "test:electron": "bun test/electron.ts",
     "typecheck:tsc": "tsc --noEmit"

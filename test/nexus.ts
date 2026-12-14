@@ -4,7 +4,7 @@ import type { WebContents } from "electron"
 import { createDesktopBridge } from "@opencode/nexus-ui/desktop"
 import { NativeSetup } from "../src/shared/settings"
 import { nativeConfiguration } from "../src/main/nexus-native"
-import type { StateStore } from "../../desktop/src/main/storage/state"
+import type { StateStore } from "../../desktop-electron/src/main/storage/state"
 
 export async function nexusFixture(directory: string) {
   const calls: string[] = []
