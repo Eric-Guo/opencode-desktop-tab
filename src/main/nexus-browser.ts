@@ -3,9 +3,9 @@ import type { Browser, createBrowserPane } from "@opencode/gui-plugins/browser/d
 import type { Embed, ServerEndpoint } from "@opencode/plugin/gui/main"
 import type { DesktopExtensionServices, DesktopWindowHost } from "@opencode/desktop/extension"
 import type { BrowserPaneAction, BrowserPaneBounds } from "@opencode/nexus-ui/browser-pane"
-import { Effect, Exit, Option, Schema, Scope } from "effect"
-import { attachment, initialState, ready, snapshot, transition } from "./nexus-browser-machine"
-import type { Event } from "./nexus-browser-machine"
+import { Effect, Exit, Fiber, Option, Schema, Scope } from "effect"
+import { attachment, attempt, initialState, pane, ready, snapshot, transition } from "./nexus-browser-machine"
+import type { Attachment, Command, Event } from "./nexus-browser-machine"
 import { electronHttp, serviceClient, serviceEndpoint } from "./service-client"
 import { channels } from "../shared/api"
 
@@ -20,9 +20,9 @@ export function createNexusBrowser(
   const contents = renderer.webContents
   const embeds = new Map<string, { show(): void }>()
   const pages = new Map<string, string>()
-  const lifetime = new AbortController()
+  const lifetime = Scope.makeUnsafe()
   let state = initialState()
-  let binding: { pane: ReturnType<typeof createBrowserPane>; scope: Scope.Closeable } | undefined
+  let binding: { id: string; pane: ReturnType<typeof createBrowserPane>; scope: Scope.Closeable } | undefined
   let refreshWork = Promise.resolve()
   let loading: string | undefined
   let bounds: BrowserPaneBounds = null
@@ -33,13 +33,41 @@ export function createNexusBrowser(
     if (value && !contents.isDestroyed()) contents.send(channels.nexusState, value)
   }
 
-  function dispatch(event: Event) {
+  function dispatch(event: Event): Effect.Effect<void> {
     const next = transition(state, event)
-    const changed = next.phase !== state.phase || next.reveal !== state.reveal
-    state = next
+    const changed = pane(next.state) !== pane(state) || next.state.reveal !== state.reveal
+    state = next.state
     if (changed) {
       publish()
       updateViews()
+    }
+    return next.command ? perform(next.command) : Effect.void
+  }
+
+  function perform(command: Command): Effect.Effect<void> {
+    switch (command.type) {
+      case "discover":
+        return discover(connection).pipe(
+          electronHttp,
+          Effect.timeout("8 seconds"),
+          Effect.flatMap((result) => dispatch({ type: "discovered", attempt: command.attempt, ...result })),
+          Effect.catchCause(() => {
+            if (attempt(state) !== command.attempt) return Effect.void
+            host.log("Could not connect Nexus Browser")
+            return dispatch({ type: "failed", attempt: command.attempt })
+          }),
+          Effect.ensuring(Effect.suspend(() => dispatch({ type: "settled", attempt: command.attempt }))),
+        )
+      case "attach": {
+        const release = command.previous ? detach(command.previous.binding) : Effect.void
+        return release.pipe(Effect.andThen(attach(command.target)))
+      }
+      case "detach":
+        return detach(command.binding)
+      case "close":
+        binding = undefined
+        pages.clear()
+        return closeScope(lifetime)
     }
   }
 
@@ -115,39 +143,35 @@ export function createNexusBrowser(
     }
   }
 
-  async function detach() {
+  function detach(id: string) {
     const previous = binding
+    if (previous?.id !== id) return Effect.void
     binding = undefined
     pages.clear()
-
-    if (previous)
-      await Effect.runPromise(Scope.close(previous.scope, Exit.void)).catch((error: unknown) =>
-        host.log("Could not close Nexus Browser", error),
-      )
+    return closeScope(previous.scope)
   }
 
-  async function connect(attempt: string) {
-    const result = await Effect.runPromise(discover(connection).pipe(electronHttp, Effect.timeout("8 seconds")), {
-      signal: lifetime.signal,
-    })
-    const before = state.phase
-    dispatch({ type: "discovered", attempt, ...result })
-    if (state.phase === before) return
+  function closeScope(scope: Scope.Closeable) {
+    return Scope.close(scope, Exit.void).pipe(
+      Effect.catchCause((cause) => Effect.sync(() => host.log("Could not close Nexus Browser", cause))),
+    )
+  }
 
-    await detach()
-    const target = attachment(state)
-    if (target?.binding !== attempt) return
-    const { createBrowserPane, createRefs, StoredBrowser } = await import("@opencode/gui-plugins/browser/desktop")
-    if (attachment(state)?.binding !== attempt) return
+  const attach = Effect.fnUntraced(function* (target: Attachment) {
+    const { createBrowserPane, createRefs, PaneCloseReason, StoredBrowser } = yield* Effect.promise(
+      () => import("@opencode/gui-plugins/browser/desktop"),
+    )
+    if (attachment(state)?.binding !== target.binding) return
 
     const endpoint = target.endpoint
+    const isCloseReason = Schema.is(PaneCloseReason)
     const ref = createRefs({
       get value() {
         return Number(host.storage.get(STORAGE, "refs")) || 0
       },
       set: (value) => host.storage.set(STORAGE, "refs", String(value)),
     })
-    const pane = createBrowserPane({
+    const options = {
       windows: { get: (id) => (host.window.id === id ? host.window : undefined), contents: () => contents },
       serverEndpoints: { get: (id) => (id === endpoint.id ? endpoint : undefined) },
       restore: {
@@ -177,22 +201,11 @@ export function createNexusBrowser(
         if (event.type !== "state") return
 
         // A suspended binding can report the inventory it saved for a reconnect.
-        if (
-          !event.state ||
-          event.error === "browser.pane.registration.closed" ||
-          event.error === "browser.pane.suspended" ||
-          event.error === "browser.pane.replaced"
-        ) {
-          pages.clear()
-          dispatch({
-            type: "ended",
-            binding,
-            reason: event.error === "browser.pane.replaced" ? "replaced" : "disconnected",
-          })
+        const reason = isCloseReason(event.error) ? event.error : undefined
+        if (!event.state || reason) {
+          const release = dispatch({ type: "ended", binding, reason })
           // Let the pane finish emitting and releasing its binding before disposing its runtime.
-          queueMicrotask(() => {
-            if (!attachment(state)) void detach()
-          })
+          queueMicrotask(() => Effect.runFork(release))
           return
         }
         const inventory = event.state
@@ -202,35 +215,35 @@ export function createNexusBrowser(
         dispatch({ type: "inventory", binding, inventory })
         loadFocused()
       },
-    })
-    const scope = Scope.makeUnsafe()
-    Effect.runSync(
-      Scope.addFinalizer(
-        scope,
-        Effect.promise(() => pane.dispose()),
-      ),
+    } satisfies Parameters<typeof createBrowserPane>[0]
+    const scope = yield* Scope.fork(lifetime)
+    const opened = yield* Effect.acquireRelease(
+      Effect.sync(() => createBrowserPane(options)),
+      (current) => Effect.promise(() => current.dispose()),
+    ).pipe(
+      Scope.provide(scope),
+      Effect.onError(() => closeScope(scope)),
     )
-    binding = { pane, scope }
-    // The pane bounds registration and its finalizer rejects registration if this view closes first.
-    await pane.register(host.window.id, target.binding, { server: endpoint.id, session: target.session })
-  }
+    binding = { id: target.binding, pane: opened, scope }
+    // The pane owns the registration deadline and cancellation of its underlying request.
+    yield* Effect.promise(() =>
+      opened.register(host.window.id, target.binding, { server: endpoint.id, session: target.session }),
+    )
+  })
 
   return {
     refresh() {
       // A renderer subscribing after initial registration still needs the current snapshot.
       publish()
-      const attempt = crypto.randomUUID()
-      dispatch({ type: "refresh", attempt })
-      if (state.attempt !== attempt) return refreshWork
+      if (attempt(state)) return refreshWork
 
-      refreshWork = connect(attempt)
-        .catch(async () => {
-          if (state.attempt !== attempt) return
-          host.log("Could not connect Nexus Browser")
-          dispatch({ type: "failed", attempt })
-          await detach()
-        })
-        .finally(() => dispatch({ type: "settled", attempt }))
+      refreshWork = Effect.runPromise(
+        dispatch({ type: "refresh", attempt: crypto.randomUUID() }).pipe(
+          Effect.forkIn(lifetime),
+          Effect.flatMap(Fiber.await),
+          Effect.asVoid,
+        ),
+      )
       return refreshWork
     },
     layout(rect: BrowserPaneBounds) {
@@ -266,9 +279,7 @@ export function createNexusBrowser(
       await pane.command(host.window.id, current.attachment.binding, command)
     },
     close() {
-      dispatch({ type: "close" })
-      lifetime.abort()
-      void detach()
+      Effect.runFork(dispatch({ type: "close" }))
     },
   }
 }

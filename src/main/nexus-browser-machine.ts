@@ -1,77 +1,109 @@
-import type { Browser } from "@opencode/gui-plugins/browser/desktop"
+import type { Browser, PaneCloseReason } from "@opencode/gui-plugins/browser/desktop"
 import type { BrowserPaneState } from "@opencode/nexus-ui/browser-pane"
 import type { ServerEndpoint } from "@opencode/plugin/gui/main"
 
-type Attachment = { binding: string; endpoint: ServerEndpoint; session: string }
-type Phase =
-  | { status: "inactive" | "restart" | "disconnected" | "replaced" | "closed" }
+export type Attachment = { binding: string; endpoint: ServerEndpoint; session: string }
+type Pane =
+  | { status: "inactive" | "restart" | "disconnected" | "replaced" }
   | { status: "connecting"; attachment: Attachment }
   | { status: "ready"; attachment: Attachment; inventory: Browser.State }
 
-export type State = { phase: Phase; attempt?: string; reveal: number }
+export type State = (
+  | { type: "idle"; pane: Pane }
+  | { type: "refreshing"; pane: Pane; attempt: string }
+  | { type: "closed" }
+) & { reveal: number }
 type Discovery = { mode: "inactive" | "restart" } | { mode: "desktop"; session: string }
 export type Event =
   | { type: "refresh" | "failed" | "settled"; attempt: string }
   | { type: "discovered"; attempt: string; endpoint: ServerEndpoint; result: Discovery }
   | { type: "inventory"; binding: string; inventory: Browser.State }
-  | { type: "ended"; binding: string; reason: "replaced" | "disconnected" }
+  | { type: "ended"; binding: string; reason: PaneCloseReason | undefined }
   | { type: "focus"; binding: string }
   | { type: "close" }
 
-export const initialState = (): State => ({ phase: { status: "inactive" }, reveal: 0 })
+export type Command =
+  | { type: "discover"; attempt: string }
+  | { type: "attach"; target: Attachment; previous: Attachment | undefined }
+  | { type: "detach"; binding: string }
+  | { type: "close" }
+
+export const initialState = (): State => ({ type: "idle", pane: { status: "inactive" }, reveal: 0 })
+
+export const pane = (state: State) => (state.type === "closed" ? undefined : state.pane)
+
+export const attempt = (state: State) => (state.type === "refreshing" ? state.attempt : undefined)
 
 export function attachment(state: State) {
-  return "attachment" in state.phase ? state.phase.attachment : undefined
+  const current = pane(state)
+  return current?.status === "connecting" || current?.status === "ready" ? current.attachment : undefined
 }
 
 export function ready(state: State) {
-  return state.phase.status === "ready" ? state.phase : undefined
+  const current = pane(state)
+  return current?.status === "ready" ? current : undefined
 }
 
-export function transition(state: State, event: Event): State {
-  const phase = state.phase
-  if (phase.status === "closed") return state
-  if (event.type === "close") return { phase: { status: "closed" }, reveal: state.reveal }
-  if (event.type === "refresh") return state.attempt ? state : { ...state, attempt: event.attempt }
-  if ("attempt" in event && event.attempt !== state.attempt) return state
-  if ("binding" in event && event.binding !== attachment(state)?.binding) return state
+export function transition(state: State, event: Event): { state: State; command?: Command } {
+  if (state.type === "closed") return { state }
+  if (event.type === "close") return { state: { type: "closed", reveal: state.reveal }, command: { type: "close" } }
+  if (event.type === "refresh") {
+    if (state.type === "refreshing") return { state }
+    return {
+      state: { ...state, type: "refreshing", attempt: event.attempt },
+      command: { type: "discover", attempt: event.attempt },
+    }
+  }
+  if ("attempt" in event && event.attempt !== attempt(state)) return { state }
+  const previous = attachment(state)
+  if ("binding" in event && event.binding !== previous?.binding) return { state }
 
   switch (event.type) {
     case "settled":
-      return { ...state, attempt: undefined }
+      return { state: { type: "idle", pane: state.pane, reveal: state.reveal } }
     case "failed":
-      return phase.status === "replaced" ? state : { ...state, phase: { status: "disconnected" } }
+      if (state.pane.status === "replaced") return { state }
+      return {
+        state: { ...state, pane: { status: "disconnected" } },
+        command: previous && { type: "detach", binding: previous.binding },
+      }
     case "ended":
-      return { ...state, phase: { status: event.reason } }
+      return {
+        state: { ...state, pane: { status: event.reason === "browser.pane.replaced" ? "replaced" : "disconnected" } },
+        command: { type: "detach", binding: event.binding },
+      }
     case "focus":
-      return { ...state, reveal: state.reveal + 1 }
+      return { state: { ...state, reveal: state.reveal + 1 } }
     case "inventory":
-      if (phase.status !== "connecting" && phase.status !== "ready") return state
-      return { ...state, phase: { status: "ready", attachment: phase.attachment, inventory: event.inventory } }
+      if (!previous) return { state }
+      return { state: { ...state, pane: { status: "ready", attachment: previous, inventory: event.inventory } } }
     case "discovered": {
       const result = event.result
       if (
-        phase.status === "ready" &&
-        phase.attachment.endpoint.url === event.endpoint.url &&
-        phase.attachment.endpoint.headers.authorization === event.endpoint.headers.authorization &&
-        (result.mode === "restart" || (result.mode === "desktop" && result.session === phase.attachment.session))
+        state.pane.status === "ready" &&
+        state.pane.attachment.endpoint.url === event.endpoint.url &&
+        state.pane.attachment.endpoint.headers.authorization === event.endpoint.headers.authorization &&
+        (result.mode === "restart" || (result.mode === "desktop" && result.session === state.pane.attachment.session))
       )
-        return state
+        return { state }
 
-      if (result.mode !== "desktop") return { ...state, phase: { status: result.mode } }
+      if (result.mode !== "desktop")
+        return {
+          state: { ...state, pane: { status: result.mode } },
+          command: previous && { type: "detach", binding: previous.binding },
+        }
+      const target = { binding: event.attempt, endpoint: event.endpoint, session: result.session }
       return {
-        ...state,
-        phase: {
-          status: "connecting",
-          attachment: { binding: event.attempt, endpoint: event.endpoint, session: result.session },
-        },
+        state: { ...state, pane: { status: "connecting", attachment: target } },
+        command: { type: "attach", target, previous },
       }
     }
   }
 }
 
 export function snapshot(state: State): BrowserPaneState | undefined {
-  if (state.phase.status === "closed") return
-  const inventory = state.phase.status === "ready" ? state.phase.inventory : { tabs: [], focusedTabID: null }
-  return { status: state.phase.status, ...inventory, reveal: state.reveal }
+  const current = pane(state)
+  if (!current) return
+  const inventory = current.status === "ready" ? current.inventory : { tabs: [], focusedTabID: null }
+  return { status: current.status, ...inventory, reveal: state.reveal }
 }

@@ -13,18 +13,18 @@ const discover = {
 const inventory = { type: "inventory", binding: "first", inventory: { tabs: [], focusedTabID: null } } as const
 
 function run(events: readonly Event[], start = initialState()) {
-  return events.reduce(transition, start)
+  return events.reduce((state, event) => transition(state, event).state, start)
 }
 
 const checking = run([refresh])
 const attached = run([refresh, discover, inventory, { type: "settled", attempt: "first" }])
-const checkingAgain = transition(attached, { type: "refresh", attempt: "second" })
+const checkingAgain = run([{ type: "refresh", attempt: "second" }], attached)
 
 test.each([
   { name: "joins an existing discovery", state: checking, event: { type: "refresh", attempt: "duplicate" } },
   {
     name: "close discards a pending discovery result",
-    state: transition(checking, { type: "close" }),
+    state: run([{ type: "close" }], checking),
     event: discover,
   },
   {
@@ -39,20 +39,27 @@ test.each([
   },
   {
     name: "an old binding cannot publish after reconnect",
-    state: transition(checkingAgain, {
-      ...discover,
-      attempt: "second",
-      result: { mode: "desktop", session: "another" },
-    }),
+    state: run(
+      [
+        {
+          ...discover,
+          attempt: "second",
+          result: { mode: "desktop", session: "another" },
+        },
+      ],
+      checkingAgain,
+    ),
     event: inventory,
   },
   {
     name: "a replaced binding cannot publish again",
-    state: transition(attached, { type: "ended", binding: "first", reason: "replaced" }),
+    state: run([{ type: "ended", binding: "first", reason: "browser.pane.replaced" }], attached),
     event: inventory,
   },
 ] satisfies { name: string; state: State; event: Event }[])("$name", ({ state, event }) => {
-  expect(transition(state, event)).toBe(state)
+  const next = transition(state, event)
+  expect(next.state).toBe(state)
+  expect(next.command).toBeUndefined()
 })
 
 test("rotated credentials require a new binding and a replaced registration stays replaced when its promise rejects", () => {
@@ -61,17 +68,24 @@ test("rotated credentials require a new binding and a replaced registration stay
     attempt: "second",
     endpoint: { ...endpoint, headers: { authorization: "new" } },
   })
-  expect(snapshot(rotated)?.status).toBe("connecting")
-  expect(attachment(rotated)?.binding).toBe("second")
+  expect(snapshot(rotated.state)?.status).toBe("connecting")
+  expect(rotated.command).toMatchObject({
+    type: "attach",
+    target: { binding: "second", endpoint: { headers: { authorization: "new" } } },
+    previous: { binding: "first" },
+  })
+  const ended = transition(rotated.state, { type: "ended", binding: "second", reason: "browser.pane.replaced" })
+  expect(ended.command).toEqual({ type: "detach", binding: "second" })
   const replaced = run(
     [
-      { type: "ended", binding: "second", reason: "replaced" },
       { type: "failed", attempt: "second" },
       { type: "settled", attempt: "second" },
     ],
-    rotated,
+    ended.state,
   )
   expect(snapshot(replaced)).toEqual({ status: "replaced", tabs: [], focusedTabID: null, reveal: 0 })
   expect(attachment(replaced)).toBeUndefined()
-  expect(snapshot(transition(replaced, { type: "close" }))).toBeUndefined()
+  const closed = transition(replaced, { type: "close" })
+  expect(snapshot(closed.state)).toBeUndefined()
+  expect(closed.command).toEqual({ type: "close" })
 })
