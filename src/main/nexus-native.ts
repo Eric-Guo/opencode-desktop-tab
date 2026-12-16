@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect"
 import type { DesktopExtensionServices, DesktopExtensionStore } from "@opencode/desktop/extension"
 import type { serviceClient } from "./service-client"
 import type { Storage } from "@opencode/plugin/gui/main"
-import { NativeSetup } from "../shared/settings"
+import { NativeFailure, type NativeSetup } from "../shared/settings"
 
 const key = "nexus-native"
 const namespace = "plugin.sigmaagents"
@@ -31,10 +31,6 @@ export function nativeConfiguration(
     token: safeStorage.decryptString(Buffer.from(record.token, "base64")),
   }
 }
-
-export class NativeFailure extends Schema.TaggedError<NativeFailure>()("NativeFailure", {
-  reason: Schema.Literals(["nativeTokenRequired", "nativeStorageUnavailable", "nativeOriginChanged"]),
-}) {}
 
 export const pairNative = Effect.fn("DesktopTab.pairNative")(function* (
   storage: Storage,

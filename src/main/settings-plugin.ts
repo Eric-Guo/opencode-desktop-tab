@@ -87,12 +87,13 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, paired: 
         native.withPermit(
           Effect.gen(function* () {
             const service = yield* nexus
-            const status = yield* pairNative(ctx.storage, service, input).pipe(
-              Effect.catchTag("NativeFailure", (failure) => Effect.fail(new Error(ctx.t(failure.reason)))),
+            return yield* pairNative(ctx.storage, service, input).pipe(
+              Effect.tap(() => {
+                paired(true)
+                return notify("nexus", caller)
+              }),
+              Effect.catchTag("NativeFailure", Effect.succeed),
             )
-            paired(true)
-            yield* notify("nexus", caller)
-            return status
           }),
         ),
         ctx.signal,

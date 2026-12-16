@@ -1,3 +1,7 @@
+import type { NativeFailure } from "../shared/settings"
+
+export type FailureReason = "invalid" | "request" | NativeFailure["reason"]
+
 export type State<T> = {
   readonly attempt: number
   readonly value: T | undefined
@@ -6,7 +10,7 @@ export type State<T> = {
   | { readonly type: "loading" }
   | { readonly type: "saving"; readonly refresh: boolean }
   | { readonly type: "ready"; readonly saved: boolean }
-  | { readonly type: "failed"; readonly reason: "invalid" | "request"; readonly reconciling?: true }
+  | { readonly type: "failed"; readonly reason: FailureReason; readonly reconciling?: true }
   | { readonly type: "disposed" }
 )
 
@@ -17,7 +21,7 @@ export type Event<T, Input> =
   | { readonly type: "disposed" }
   | { readonly type: "save"; readonly input: Input }
   | { readonly type: "succeeded"; readonly attempt: number; readonly value: T }
-  | { readonly type: "failed"; readonly attempt: number; readonly reason?: "invalid" | "request" }
+  | { readonly type: "failed"; readonly attempt: number; readonly reason?: FailureReason }
 
 export type Command<T, Input> =
   | { readonly type: "read"; readonly attempt: number }

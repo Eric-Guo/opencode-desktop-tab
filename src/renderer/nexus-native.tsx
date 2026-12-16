@@ -5,7 +5,7 @@ import { Button } from "@opencode/ui/button"
 import { TextInput } from "@opencode/ui/text-input"
 import type { NativeStatus, NativeSetup } from "../shared/settings"
 import type definition from "../shared/plugin"
-import { createSettingsSection } from "./section"
+import { createSettingsSection, SettingsFailure } from "./section"
 
 const fields = [
   ["origin", "nativeOrigin"],
@@ -27,8 +27,13 @@ export default function NativeNexusSettings() {
   const section = createSettingsSection<NativeStatus | null, Action>({
     section: "nexus",
     read: (api, signal) => api.nativeStatus({ signal }),
-    write: (api, input, signal) =>
-      input.action === "pair" ? api.pairNative(input.setup, { signal }) : api.disconnectNative({ signal }),
+    write: async (api, input, signal) => {
+      if (input.action === "disconnect") return api.disconnectNative({ signal })
+
+      const result = await api.pairNative(input.setup, { signal })
+      if ("_tag" in result) throw new SettingsFailure(result.reason)
+      return result
+    },
     apply(state, saved) {
       if (saved) setSecret("token", "")
       if (!state?.origin || (form.dirty && !saved)) return
@@ -61,7 +66,10 @@ export default function NativeNexusSettings() {
       },
     })
   const error = () => {
-    if (section.state().type === "failed") return ctx.t("nexusFailed")
+    const state = section.state()
+    if (state.type === "failed")
+      return ctx.t(state.reason === "request" || state.reason === "invalid" ? "nexusFailed" : state.reason)
+
     const unavailable = section.unavailable()
     return unavailable ? ctx.t(unavailable) : ""
   }

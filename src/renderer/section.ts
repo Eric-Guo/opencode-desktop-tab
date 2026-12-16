@@ -3,11 +3,11 @@ import type { IpcClient } from "@opencode/plugin/gui"
 import { Settings } from "../shared/settings"
 import { useSettingsPage } from "./settings-page"
 import { available, busy, initialState, transition, unavailable } from "./request-machine"
-import type { Event } from "./request-machine"
+import type { Event, FailureReason } from "./request-machine"
 
 /** A decoded form validation failure keeps the previous snapshot editable. */
 export class SettingsFailure extends Error {
-  constructor(readonly reason: "invalid" | "request") {
+  constructor(readonly reason: FailureReason) {
     super(reason)
   }
 }

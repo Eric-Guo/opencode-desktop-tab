@@ -2,7 +2,8 @@ import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import type { WebContents } from "electron"
 import { createDesktopBridge } from "@opencode/nexus-ui/desktop"
-import { NativeSetup } from "../src/shared/settings"
+import type { NativeSetup } from "../src/shared/settings"
+import { settingsMessages } from "../src/shared/settings-copy"
 import { nativeConfiguration } from "../src/main/nexus-native"
 import type { StateStore } from "../../desktop-electron/src/main/storage/state"
 
@@ -96,17 +97,53 @@ export async function verifyNexusSettings(
 
   await visible(false)
   await until("Boolean(document.getElementById('nexus-native-origin'))")
-  const ready = await rpc("pairNative", {
+  const setup = {
     origin: fixture.origin,
     token: "member-fixture",
     model: "test/model",
     workspace: "workspace",
     directory: fixture.directory,
-  })
+  }
+  const pair = (input: typeof NativeSetup.Type) =>
+    contents.executeJavaScript(`(() => {
+      Object.entries(${JSON.stringify(input)}).forEach(([key, value]) => {
+        const field = document.getElementById('nexus-native-' + key);
+        field.value = value;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const section = document.getElementById('nexus-native-origin').closest('section');
+      const button = [...section.querySelectorAll('button')].find(
+        (button) => button.textContent.trim() === ${JSON.stringify(settingsMessages.en.nativePair)}
+      );
+      if (!button || button.disabled) return false;
+      button.click();
+      return true;
+    })()`)
+
+  assert.equal(await pair({ ...setup, token: "   " }), true)
+  await until(`document.getElementById('nexus-native-origin').closest('section').querySelector('[role=status]')
+    .textContent === ${JSON.stringify(settingsMessages.en.nativeTokenRequired)}`)
+  assert.equal(await rpc("nativeStatus").then((status) => status.state), "unpaired")
+  assert(!storage.get("plugin.sigmaagents", "nexus-native"))
+  await visible(false)
+
+  assert.equal(await pair(setup), true)
+  await until("document.getElementById('nexus-native-token').value === ''")
+  const ready = await rpc("nativeStatus")
   assert.equal(ready.state, "ready")
   await visible(true)
   const raw = storage.get("plugin.sigmaagents", "nexus-native")!
   assert(raw && !raw.includes("member-fixture"))
+  assert.deepEqual(
+    await rpc("pairNative", { ...setup, origin: "https://nexus.invalid", token: "replacement-fixture" }),
+    {
+      _tag: "NativeFailure",
+      reason: "nativeOriginChanged",
+    },
+  )
+  assert.equal(storage.get("plugin.sigmaagents", "nexus-native"), raw)
+  await visible(true)
+
   const native = await createDesktopBridge(
     () => nativeConfiguration(storage, async () => ({ url: serviceURL, password: "fixture-password" }))!,
   )

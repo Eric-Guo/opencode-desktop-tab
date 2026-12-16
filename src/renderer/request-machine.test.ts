@@ -39,16 +39,21 @@ test("failure releases the form for retry and duplicate saves never start anothe
   expect(transition(failed, { type: "refresh" }).commands.at(-1)?.type).toBe("read")
 })
 
-test.each(["succeeded", "failed"] as const)("a deferred refresh that %s preserves the save error", (type) => {
+test.each([
+  ["succeeded", "invalid"],
+  ["failed", "invalid"],
+  ["succeeded", "nativeOriginChanged"],
+  ["failed", "nativeOriginChanged"],
+] as const)("a deferred refresh that %s preserves the %s save error", (type, reason) => {
   const ready: State<string> = { type: "ready", attempt: 1, value: "previous", saved: false }
   const saving = transition(ready, { type: "save", input: "draft" }).state
   const invalidated = transition(saving, { type: "refresh" }).state
   const repeated = transition(invalidated, { type: "refresh" })
   expect(repeated.commands).toEqual([])
 
-  const read = transition(repeated.state, { type: "failed", attempt: 2, reason: "invalid" })
+  const read = transition(repeated.state, { type: "failed", attempt: 2, reason })
   expect(read.commands).toEqual([{ type: "read", attempt: 3 }])
-  expect(read.state).toMatchObject({ type: "failed", reason: "invalid", value: "previous" })
+  expect(read.state).toMatchObject({ type: "failed", reason, value: "previous" })
   expect(busy(read.state)).toBe(true)
   expect(transition(read.state, { type: "save", input: "draft" }).commands).toEqual([])
   expect(transition(read.state, { type: "succeeded", attempt: 2, value: "stale" }).state).toBe(read.state)
@@ -58,13 +63,11 @@ test.each(["succeeded", "failed"] as const)("a deferred refresh that %s preserve
 
   const settled = transition(
     read.state,
-    type === "succeeded"
-      ? { type, attempt: 3, value: "current" }
-      : { type, attempt: 3, reason: "request" },
+    type === "succeeded" ? { type, attempt: 3, value: "current" } : { type, attempt: 3, reason: "request" },
   )
   expect(settled.state).toEqual({
     type: "failed",
-    reason: "invalid",
+    reason,
     attempt: 3,
     value: type === "succeeded" ? "current" : "previous",
   })

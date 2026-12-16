@@ -53,6 +53,11 @@ export const NativeSetup = Schema.Struct({
   directory: Schema.String,
   token: Schema.String,
 })
+
+export class NativeFailure extends Schema.TaggedError<NativeFailure>()("NativeFailure", {
+  reason: Schema.Literals(["nativeTokenRequired", "nativeStorageUnavailable", "nativeOriginChanged"]),
+}) {}
+
 const NativeStatus = Schema.Struct({
   state: Schema.Literals(["unpaired", "pairing", "connecting", "ready", "error"]),
   origin: Schema.String,
@@ -77,7 +82,7 @@ export const Settings = Ipc.define({
     getProxy: { output: Schema.NullOr(ProxyStatus) },
     setProxy: { input: ProxySettings, output: Schema.NullOr(ProxyResult) },
     nativeStatus: { output: Schema.NullOr(NativeStatus) },
-    pairNative: { input: NativeSetup, output: NativeStatus },
+    pairNative: { input: NativeSetup, output: Schema.Union([NativeStatus, NativeFailure]) },
     disconnectNative: { output: NativeStatus },
     restart: {},
   },
