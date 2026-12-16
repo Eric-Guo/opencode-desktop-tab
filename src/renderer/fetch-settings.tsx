@@ -1,8 +1,8 @@
 import { usePlugin } from "@opencode/plugin/gui"
 import { ConfigWebFetch } from "@opencode/schema/config/webfetch"
-import { Button } from "@opencode/ui/button"
 import type definition from "../shared/plugin"
 import type { FetchSettings } from "../shared/settings"
+import { ConfigSettingsSection } from "./config-settings"
 import { createSettingsSection } from "./section"
 
 export default function FetchSettingsSection() {
@@ -38,27 +38,16 @@ export default function FetchSettingsSection() {
   const disabled = () => !section.available() || section.busy() || !section.value()
 
   return (
-    <ui.SettingsSection
-      footer={
-        <div class="sigma-settings-footer">
-          <div class="sigma-settings-controls">
-            <Button
-              id="fetch-save"
-              variant="submit"
-              disabled={disabled() || !draft.dirty}
-              onClick={() => section.save(draft.selected)}
-            >
-              {ctx.t("searchSave")}
-            </Button>
-            <Button id="fetch-retry" disabled={!section.available() || section.busy()} onClick={section.refresh}>
-              {ctx.t("retry")}
-            </Button>
-          </div>
-          <p id="fetch-status" role="status" aria-live="polite">
-            {message() && ctx.t(message())}
-          </p>
-        </div>
-      }
+    <ConfigSettingsSection
+      prefix="fetch"
+      effectiveTitle="searchEffective"
+      effective={name(section.value()?.selection)}
+      configuration={section.value()}
+      status={message()}
+      saveDisabled={disabled() || !draft.dirty}
+      retryDisabled={!section.available() || section.busy()}
+      save={() => section.save(draft.selected)}
+      retry={section.refresh}
     >
       <ui.SettingsRow
         id="sigma-fetch"
@@ -80,21 +69,6 @@ export default function FetchSettingsSection() {
           />
         </div>
       </ui.SettingsRow>
-      <ui.SettingsRow title={ctx.t("searchEffective")}>
-        <span id="fetch-effective" class="sigma-settings-value">
-          {name(section.value()?.selection)}
-        </span>
-      </ui.SettingsRow>
-      <ui.SettingsRow title={ctx.t("searchFile")}>
-        <code id="fetch-file" class="sigma-settings-value">
-          {section.value()?.file}
-        </code>
-      </ui.SettingsRow>
-      <ui.SettingsRow title={ctx.t("searchSource")}>
-        <code id="fetch-source" class="sigma-settings-value">
-          {section.value()?.source ?? "—"}
-        </code>
-      </ui.SettingsRow>
-    </ui.SettingsSection>
+    </ConfigSettingsSection>
   )
 }

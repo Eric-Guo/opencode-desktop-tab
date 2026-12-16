@@ -8,48 +8,52 @@ const SigmaSettings = lazy(() => import("./settings"))
 
 const setup: Plugin.Setup<typeof definition> = (ctx) => {
   ctx.add(Style, css)
-  ctx.add(SettingsPage, () => ({
+  ctx.add(SettingsPage, {
     id: "sigmaagents",
-    title: ctx.t("sigmaSettings"),
-    icon: "settings-gear" as const,
-    entries: [
-      {
-        id: "sigma-image",
-        title: ctx.t("imageTitle"),
-        description: ctx.t("imageDescription"),
-        keywords: "image generation VIPAI Google Gemini GPT",
-      },
-      {
-        id: "sigma-search",
-        title: ctx.t("searchTitle"),
-        description: ctx.t("searchDescription"),
-        keywords: "Kimi Exa Tavily Firecrawl Parallel TinyFish",
-      },
-      {
-        id: "sigma-fetch",
-        title: ctx.t("fetchTitle"),
-        description: ctx.t("fetchDescription"),
-        keywords: "webfetch Direct Kimi Exa Markdown HTML",
-      },
-      {
-        id: "sigma-proxy",
-        title: ctx.t("proxyTitle"),
-        description: ctx.t("proxyDescription"),
-        keywords: "HTTP HTTPS proxy network",
-      },
-      {
-        id: "sigma-nexus",
-        title: ctx.t("nexusTitle"),
-        description: ctx.t("nexusDescription"),
-        keywords: "Nexus OpenCode pair workspace runner token",
-      },
-    ],
+    get title() {
+      return ctx.t("sigmaSettings")
+    },
+    icon: "settings-gear",
+    get entries() {
+      return [
+        {
+          id: "sigma-image",
+          title: ctx.t("imageTitle"),
+          description: ctx.t("imageDescription"),
+          keywords: "image generation VIPAI Google Gemini GPT",
+        },
+        {
+          id: "sigma-search",
+          title: ctx.t("searchTitle"),
+          description: ctx.t("searchDescription"),
+          keywords: "Kimi Exa Tavily Firecrawl Parallel TinyFish",
+        },
+        {
+          id: "sigma-fetch",
+          title: ctx.t("fetchTitle"),
+          description: ctx.t("fetchDescription"),
+          keywords: "webfetch Direct Kimi Exa Markdown HTML",
+        },
+        {
+          id: "sigma-proxy",
+          title: ctx.t("proxyTitle"),
+          description: ctx.t("proxyDescription"),
+          keywords: "HTTP HTTPS proxy network",
+        },
+        {
+          id: "sigma-nexus",
+          title: ctx.t("nexusTitle"),
+          description: ctx.t("nexusDescription"),
+          keywords: "Nexus OpenCode pair workspace runner token",
+        },
+      ]
+    },
     render: () => (
       <Suspense>
         <SigmaSettings />
       </Suspense>
     ),
-  }))
+  })
 }
 
 export default setup

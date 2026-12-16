@@ -1303,25 +1303,33 @@ async function main() {
         .slice(index)
         .filter((call) => call.window === first.win.id)
         .map((call) => call.method)
-    for (const [type, expected] of [
-      ["config.updated", ["get", "getFetch", "getImage"]],
-      ["model.updated", ["getImage"]],
-      ["websearch.updated", ["get"]],
+    for (const [types, expected] of [
+      [["config.updated"], ["get", "getFetch", "getImage"]],
+      [["model.updated"], ["getImage"]],
+      [["websearch.updated"], ["get"]],
+      [
+        ["config.updated", "model.updated", "websearch.updated"],
+        ["get", "getFetch", "getImage"],
+      ],
     ] as const) {
       const start = settingsCalls.length
-      streams.forEach((stream) =>
-        stream.write(`data: ${JSON.stringify({ id: "evt_" + type, type, location: { directory }, data: {} })}\n\n`),
-      )
+      const events = types
+        .map(
+          (type) =>
+            `data: ${JSON.stringify({ id: `evt_settings_${start}_${type}`, type, location: { directory }, data: {} })}\n\n`,
+        )
+        .join("")
+      streams.forEach((stream) => stream.write(events))
       await until(
         async () => expected.every((method) => methodsSince(start).includes(method)),
-        type + " reaches its settings forms",
+        types.join(", ") + " reaches its settings forms",
       )
       await until(
         () =>
           settings.executeJavaScript(
             "!document.querySelector('#image-save').disabled && !document.querySelector('#retry').disabled",
           ),
-        type + " retains the unsaved image choice",
+        types.join(", ") + " retains the unsaved image choice",
       )
       assert.deepEqual(methodsSince(start).sort(), expected)
     }
@@ -1405,6 +1413,31 @@ async function main() {
     const peer = create("settings-writer", "local-two/index.html")
     try {
       await loaded(peer.shell.primary)
+      // Apply the same language update a second window sends while the image form has unsaved edits.
+      const beforeLocale = settingsCalls.length
+      await settings.executeJavaScript("document.querySelector('#image-model').dataset.mounted = 'yes'")
+      for (const locale of ["zh", "en"] as const) {
+        await peer.shell.primary.executeJavaScript(`{
+          const channel = new BroadcastChannel("opencode.persist:opencode.global.dat:language")
+          channel.postMessage({ key: "language", newValue: JSON.stringify({ locale: "${locale}" }), url: location.href })
+          channel.close()
+        }`)
+        await until(
+          () =>
+            settings.executeJavaScript(
+              `document.querySelector('#image-title')?.textContent === ${JSON.stringify(settingsMessages[locale].imageTitle)}`,
+            ),
+          `open settings switch to ${locale}`,
+        )
+        assert(
+          await settings.executeJavaScript(
+            "document.querySelector('#image-model')?.dataset.mounted === 'yes' && !document.querySelector('#image-save').disabled",
+          ),
+          "language changes keep the edited form mounted",
+        )
+      }
+      assert.deepEqual(methodsSince(beforeLocale), [])
+
       const fetchStart = settingsCalls.length
       // Only the writer sees the failed readback. Let the peer read the committed value after recovery.
       const recovery = Promise.withResolvers<void>()

@@ -1,9 +1,9 @@
 import { usePlugin } from "@opencode/plugin/gui"
-import { Button } from "@opencode/ui/button"
 import { Schema } from "effect"
 import { SearchProvider } from "../shared/settings"
 import type { SearchSettings } from "../shared/settings"
 import type definition from "../shared/plugin"
+import { ConfigSettingsSection } from "./config-settings"
 import { createSettingsSection } from "./section"
 
 export default function SearchSettingsSection() {
@@ -40,28 +40,16 @@ export default function SearchSettingsSection() {
   }
 
   return (
-    <ui.SettingsSection
-      footer={
-        <div class="sigma-settings-footer">
-          <div class="sigma-settings-controls">
-            <Button
-              id="save"
-              variant="submit"
-              disabled={section.busy() || !available() || !draft.selected}
-              onClick={() => save()}
-            >
-              {ctx.t("searchSave")}
-            </Button>
-            <Button id="retry" disabled={!section.available() || section.busy()} onClick={() => section.refresh()}>
-              {ctx.t("retry")}
-            </Button>
-          </div>
-          <p id="status" role="status" aria-live="polite">
-            {message() && ctx.t(message())}
-          </p>
-          <p id="search-credentials">{ctx.t("searchCredentialNote")}</p>
-        </div>
-      }
+    <ConfigSettingsSection
+      effectiveTitle="searchEffective"
+      effective={section.value()?.selection || "—"}
+      configuration={section.value()}
+      status={message()}
+      note={<p id="search-credentials">{ctx.t("searchCredentialNote")}</p>}
+      saveDisabled={section.busy() || !available() || !draft.selected}
+      retryDisabled={!section.available() || section.busy()}
+      save={save}
+      retry={section.refresh}
     >
       <ui.SettingsRow
         id="sigma-search"
@@ -83,21 +71,6 @@ export default function SearchSettingsSection() {
           />
         </div>
       </ui.SettingsRow>
-      <ui.SettingsRow title={ctx.t("searchEffective")}>
-        <span id="effective" class="sigma-settings-value">
-          {section.value()?.selection || "—"}
-        </span>
-      </ui.SettingsRow>
-      <ui.SettingsRow title={ctx.t("searchFile")}>
-        <code id="file" class="sigma-settings-value">
-          {section.value()?.file}
-        </code>
-      </ui.SettingsRow>
-      <ui.SettingsRow title={ctx.t("searchSource")}>
-        <code id="source" class="sigma-settings-value">
-          {section.value()?.source ?? "—"}
-        </code>
-      </ui.SettingsRow>
-    </ui.SettingsSection>
+    </ConfigSettingsSection>
   )
 }

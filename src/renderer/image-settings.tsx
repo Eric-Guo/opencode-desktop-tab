@@ -1,8 +1,8 @@
 import { createMemo } from "solid-js"
 import { usePlugin } from "@opencode/plugin/gui"
-import { Button } from "@opencode/ui/button"
 import type { ImageSettings } from "../shared/settings"
 import type definition from "../shared/plugin"
+import { ConfigSettingsSection } from "./config-settings"
 import { createSettingsSection } from "./section"
 
 export default function ImageSettingsSection() {
@@ -48,31 +48,25 @@ export default function ImageSettingsSection() {
     if (!state.value.models.length) return "imageEmpty"
     return state.type === "ready" && state.saved ? "imageSaved" : ""
   }
+  const disabled = () => !section.available() || section.busy() || !section.value()
   const save = () => section.save(draft.selected || null)
 
   return (
-    <ui.SettingsSection
-      footer={
-        <div class="sigma-settings-footer">
-          <div class="sigma-settings-controls">
-            <Button
-              id="image-save"
-              variant="submit"
-              disabled={!section.available() || section.busy() || !section.value() || !draft.dirty}
-              onClick={save}
-            >
-              {ctx.t("searchSave")}
-            </Button>
-            <Button id="image-retry" disabled={!section.available() || section.busy()} onClick={section.refresh}>
-              {ctx.t("retry")}
-            </Button>
-          </div>
-          <p id="image-status" role="status" aria-live="polite">
-            {message() && ctx.t(message())}
-          </p>
-          <p>{ctx.t("imageCredentialNote")}</p>
-        </div>
+    <ConfigSettingsSection
+      prefix="image"
+      effectiveTitle="imageEffective"
+      effective={
+        section.value()?.selection === false
+          ? ctx.t("imageDisabled")
+          : section.value()?.selection || ctx.t("imageAutomatic")
       }
+      configuration={section.value()}
+      status={message()}
+      note={<p>{ctx.t("imageCredentialNote")}</p>}
+      saveDisabled={disabled() || !draft.dirty}
+      retryDisabled={!section.available() || section.busy()}
+      save={save}
+      retry={section.refresh}
     >
       <ui.SettingsRow
         id="sigma-image"
@@ -84,7 +78,7 @@ export default function ImageSettingsSection() {
             label={ctx.t("imageTitle")}
             options={choices()}
             value={draft.selected}
-            disabled={!section.available() || section.busy() || !section.value()}
+            disabled={disabled()}
             onChange={(value) =>
               edit((draft) => {
                 draft.selected = value
@@ -94,23 +88,6 @@ export default function ImageSettingsSection() {
           />
         </div>
       </ui.SettingsRow>
-      <ui.SettingsRow title={ctx.t("imageEffective")}>
-        <span id="image-effective" class="sigma-settings-value">
-          {section.value()?.selection === false
-            ? ctx.t("imageDisabled")
-            : section.value()?.selection || ctx.t("imageAutomatic")}
-        </span>
-      </ui.SettingsRow>
-      <ui.SettingsRow title={ctx.t("searchFile")}>
-        <code id="image-file" class="sigma-settings-value">
-          {section.value()?.file}
-        </code>
-      </ui.SettingsRow>
-      <ui.SettingsRow title={ctx.t("searchSource")}>
-        <code id="image-source" class="sigma-settings-value">
-          {section.value()?.source ?? "—"}
-        </code>
-      </ui.SettingsRow>
-    </ui.SettingsSection>
+    </ConfigSettingsSection>
   )
 }
