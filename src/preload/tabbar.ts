@@ -1,5 +1,4 @@
 import { contextBridge, ipcRenderer } from "electron"
-import { copy } from "../shared/copy"
 import type { TabRequest } from "../shared/schema"
 import { channels, type RailAPI, type RailMessage } from "../shared/api"
 
@@ -7,7 +6,6 @@ const request = (input: TabRequest) =>
   ipcRenderer.invoke(channels.railRequest, input.action, input.action === "select" ? input.value : undefined)
 contextBridge.exposeInMainWorld("desktopTabs", {
   platform: process.platform,
-  copy,
   select: (id: string) => request({ action: "select", value: id }),
   back: () => request({ action: "back" }),
   forward: () => request({ action: "forward" }),

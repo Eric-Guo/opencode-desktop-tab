@@ -1,5 +1,4 @@
 import type { DesktopPanelPresentation } from "@opencode/desktop/extension"
-import type { copy } from "./copy"
 import type { Credentials, TabRequest, TabsState } from "./schema"
 
 import type { CybrosCurrentUser, ServerReadyData } from "@opencode/thape/desktop-renderer"
@@ -28,13 +27,15 @@ export type ExternalTabAPI = {
   getCybrosCurrentUser(): Promise<CybrosCurrentUser>
 }
 
+export type RailNavigation = Pick<TabsState, "active" | "navigation">
+
 export type RailMessage =
   | { type: "tabs"; state: TabsState }
+  | { type: "navigation"; state: RailNavigation }
   | { type: "presentation"; presentation: DesktopPanelPresentation }
 
 export type RailAPI = {
   platform: string
-  copy: typeof copy
   select(id: string): Promise<void>
   back(): Promise<void>
   forward(): Promise<void>

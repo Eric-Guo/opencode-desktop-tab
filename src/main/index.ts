@@ -1,7 +1,7 @@
 import contextMenu from "electron-context-menu"
-import { copy } from "../shared/copy"
+import { railCopy } from "../shared/copy"
 import { app, net, View } from "electron"
-import type { WebContentsView } from "electron"
+import type { WebContents, WebContentsView } from "electron"
 import type {
   DesktopExtension,
   DesktopExtensionServices,
@@ -21,7 +21,7 @@ import { localRendererOptions } from "./local-renderer"
 import { hasNativePairing } from "./nexus-native"
 import { createNexusRenderer } from "./nexus-renderer"
 import definition from "../shared/plugin"
-import { channels, type RailMessage } from "../shared/api"
+import { channels, type RailMessage, type RailNavigation } from "../shared/api"
 import { createNativeIpc } from "./ipc"
 
 function createExtension() {
@@ -81,6 +81,7 @@ function createExtension() {
 
   function createWindow(host: DesktopWindowHost) {
     let paired = tabs.some((tab) => tab.type === "local" && tab.localNexus) && hasNativePairing(host.storage)
+    let lastNavigation: RailNavigation | undefined
     const win = host.window
     if (!host.createPanel) throw new Error("Desktop host does not support extension panels")
 
@@ -103,10 +104,11 @@ function createExtension() {
       const root = options?.root ?? view
       const browser = options?.browser
       const contents = view.webContents
-      const pageLoad = trackPageLoad(contents, sendState, options?.initial)
+      const navigationChanged = () => sendNavigation(contents)
+      const pageLoad = trackPageLoad(contents, navigationChanged, options?.initial)
       const stopContextMenu = configureContextMenu(view, host)
-      contents.on("did-navigate", sendState)
-      contents.on("did-navigate-in-page", sendState)
+      contents.on("did-navigate", navigationChanged)
+      contents.on("did-navigate-in-page", navigationChanged)
 
       return {
         root,
@@ -125,8 +127,8 @@ function createExtension() {
           disposeAll([
             pageLoad.dispose,
             stopContextMenu,
-            () => contents.off("did-navigate", sendState),
-            () => contents.off("did-navigate-in-page", sendState),
+            () => contents.off("did-navigate", navigationChanged),
+            () => contents.off("did-navigate-in-page", navigationChanged),
             () => {
               if (!win.isDestroyed()) win.contentView.removeChildView(root)
             },
@@ -179,20 +181,52 @@ function createExtension() {
         host.setControlColor(tab.systemControlColor)
         win.contentView.addChildView(bar)
         layout()
-        sendState()
+        sendNavigation()
         controller.active().webContents.focus()
       },
     })
     const navigation = () => controller.active().webContents.navigationHistory
-    function sendState() {
+    function readNavigation(source?: WebContents): RailNavigation | undefined {
       if (bar.webContents.isDestroyed()) return
       const active = controller.id()
       if (!active) return
 
+      const view = controller.active()
+      if (source && source !== view.webContents) return
+
+      const history = view.webContents.navigationHistory
+      return {
+        active,
+        navigation: {
+          load: view.pageLoad.phase(),
+          canGoBack: history.canGoBack(),
+          canGoForward: history.canGoForward(),
+        },
+      }
+    }
+    function sendNavigation(source?: WebContents) {
+      const state = readNavigation(source)
+      if (!state) return
+      if (
+        state.active === lastNavigation?.active &&
+        state.navigation.load === lastNavigation.navigation.load &&
+        state.navigation.canGoBack === lastNavigation.navigation.canGoBack &&
+        state.navigation.canGoForward === lastNavigation.navigation.canGoForward
+      )
+        return
+
+      lastNavigation = state
+      bar.webContents.send(channels.railState, { type: "navigation", state } satisfies RailMessage)
+    }
+    function sendTabs() {
+      const state = readNavigation()
+      if (!state) return
+
+      lastNavigation = state
       bar.webContents.send(channels.railState, {
         type: "tabs",
         state: {
-          active,
+          ...state,
           tabs: tabs.map((tab) => ({
             id: tab.id,
             title: tab.title,
@@ -200,11 +234,6 @@ function createExtension() {
             skipDisplay: tab.skipDisplay || (tab.type === "local" && tab.localNexus === true && !paired),
           })),
           ssoConfigured: Boolean(process.env.THAPE_SSO_BEARER_API_KEY?.trim()),
-          navigation: {
-            load: controller.active().pageLoad.phase(),
-            canGoBack: navigation().canGoBack(),
-            canGoForward: navigation().canGoForward(),
-          },
         },
       } satisfies RailMessage)
     }
@@ -226,7 +255,7 @@ function createExtension() {
       request(request) {
         const action = request.action
         if (action === "subscribe") {
-          sendState()
+          sendTabs()
           const presentation = host.presentation?.get()
           if (presentation) sendPresentation(presentation)
           return
@@ -246,7 +275,7 @@ function createExtension() {
     const stopPresentation = host.presentation?.subscribe(sendPresentation)
     const refreshWindow = (value?: boolean) => {
       if (value !== undefined) paired = value
-      sendState()
+      sendTabs()
     }
     refresh.add(refreshWindow)
     win.on("resize", layout)
@@ -313,7 +342,7 @@ function createExtension() {
           view.webContents.downloadURL(parameters.srcURL)
         }
 
-        return [{ label: copy.debug, click: () => view.webContents.openDevTools() }]
+        return [{ label: railCopy.debug, click: () => view.webContents.openDevTools() }]
       },
     })
   }

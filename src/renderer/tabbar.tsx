@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onCleanup } from "solid-js"
+import { For, Show, onCleanup } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { Loader } from "@opencode/ui/loader"
 import { render } from "solid-js/web"
@@ -22,8 +22,6 @@ function Rail() {
     tabs: [],
     navigation: { canGoBack: false, canGoForward: false },
   })
-  const [locale, setLocale] = createSignal("en")
-  const copy = createMemo(() => railCopy(locale()))
   const root = document.documentElement
   const variables = new Set<string>()
   const sheets = new Map<string, HTMLLinkElement>()
@@ -31,8 +29,12 @@ function Rail() {
   onCleanup(
     api.subscribe((message) => {
       if (message.type === "tabs") {
-        // Reconcile by id so navigation updates preserve the focused tab's DOM node.
+        // Reconcile by id so a fresh snapshot preserves the focused tab's DOM node.
         setState(reconcile(message.state))
+        return
+      }
+      if (message.type === "navigation") {
+        setState(message.state)
         return
       }
 
@@ -42,7 +44,6 @@ function Rail() {
       root.dataset.motion = presentation.motion ?? "full"
       root.lang = presentation.locale
       root.dir = presentation.direction
-      setLocale(presentation.locale)
 
       variables.forEach((key) => {
         if (Object.hasOwn(presentation.variables, key)) return
@@ -75,12 +76,12 @@ function Rail() {
 
   return (
     <main class="agent-rail">
-      <nav id="page-navigation" aria-label={copy().pageNavigation}>
+      <nav id="page-navigation" aria-label={railCopy.pageNavigation}>
         <button
           id="back"
           class="navigation-button"
-          title={copy().back}
-          aria-label={copy().back}
+          title={railCopy.back}
+          aria-label={railCopy.back}
           disabled={!state.navigation.canGoBack}
           onClick={() => void api.back()}
           innerHTML={railIcons.back}
@@ -88,8 +89,8 @@ function Rail() {
         <button
           id="reload"
           class="navigation-button"
-          title={state.navigation.load === "failed" ? copy().pageLoadFailed : copy().reload}
-          aria-label={copy().reload}
+          title={state.navigation.load === "failed" ? railCopy.pageLoadFailed : railCopy.reload}
+          aria-label={railCopy.reload}
           aria-busy={state.navigation.load === "loading"}
           onClick={() => void api.reload()}
         >
@@ -100,14 +101,14 @@ function Rail() {
         <button
           id="forward"
           class="navigation-button"
-          title={copy().forward}
-          aria-label={copy().forward}
+          title={railCopy.forward}
+          aria-label={railCopy.forward}
           disabled={!state.navigation.canGoForward}
           onClick={() => void api.forward()}
           innerHTML={railIcons.forward}
         />
       </nav>
-      <nav id="tabs" aria-label={copy().tabs} data-scrollable>
+      <nav id="tabs" aria-label={railCopy.tabs} data-scrollable>
         <For each={state.tabs.filter((tab) => !tab.skipDisplay)}>
           {(tab) => (
             <button
@@ -129,23 +130,23 @@ function Rail() {
           )}
         </For>
       </nav>
-      <nav id="tools" aria-label={copy().navigation}>
+      <nav id="tools" aria-label={railCopy.navigation}>
         <button
           id="login"
           class="tab-button"
-          title={copy().signIn}
-          aria-label={copy().signIn}
+          title={railCopy.signIn}
+          aria-label={railCopy.signIn}
           hidden={state.ssoConfigured}
           onClick={() => void api.action("login")}
         >
           <span class="tab-icon" aria-hidden="true" innerHTML={railIcons.login} />
-          <span class="tab-label">{copy().login}</span>
+          <span class="tab-label">{railCopy.login}</span>
         </button>
         <button
           id="help"
           class="tab-button"
-          title={copy().help}
-          aria-label={copy().help}
+          title={railCopy.help}
+          aria-label={railCopy.help}
           onClick={() => void api.action("help")}
         >
           <span class="tab-icon" aria-hidden="true" innerHTML={railIcons.help} />
@@ -153,8 +154,8 @@ function Rail() {
         <button
           id="settings"
           class="tool"
-          title={copy().settings}
-          aria-label={copy().settings}
+          title={railCopy.settings}
+          aria-label={railCopy.settings}
           onClick={() => void api.action("settings")}
         >
           <span class="tab-icon" aria-hidden="true" innerHTML={railIcons.settings} />

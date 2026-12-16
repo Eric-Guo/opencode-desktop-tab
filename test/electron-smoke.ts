@@ -14,7 +14,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import type { DesktopWindowHost, DesktopProxyHost } from "@opencode/desktop/extension"
 import extension from "../src/main/index"
 import { Effect, Schema } from "effect"
-import { copy } from "../src/shared/copy"
+import { railCopy } from "../src/shared/copy"
+import { settingsMessages } from "../src/shared/settings-copy"
 import { channels, type RailMessage } from "../src/shared/api"
 import {
   getContentView,
@@ -48,6 +49,7 @@ import type {} from "../../app/e2e/utils/visual-stability/probe"
 const directory = process.env.DESKTOP_TAB_TEST_DIR!
 const rendererRoot = join(directory, "renderer")
 const screenshots = process.env.DESKTOP_TAB_SCREENSHOTS
+const copy = settingsMessages.en
 app.setPath("userData", directory)
 app.setPath("home", directory)
 process.env.OPENCODE_CONFIG_DIR = directory
@@ -786,7 +788,7 @@ async function main() {
           await until(
             () =>
               fixture.bar.executeJavaScript(
-                `document.querySelector('#reload').title === ${JSON.stringify(copy.pageLoadFailed)}`,
+                `document.querySelector('#reload').title === ${JSON.stringify(railCopy.pageLoadFailed)}`,
               ),
             "cookie restore failure offers retry",
           )
@@ -805,7 +807,7 @@ async function main() {
         await until(
           () =>
             fixture.bar.executeJavaScript(
-              `document.querySelector('#reload').title === ${JSON.stringify(copy.pageLoadFailed)}`,
+              `document.querySelector('#reload').title === ${JSON.stringify(railCopy.pageLoadFailed)}`,
             ),
           `${tab} preparation failure offers retry`,
         )
@@ -824,27 +826,42 @@ async function main() {
         await until(
           () =>
             fixture.bar.executeJavaScript(
-              `document.querySelector('#reload').title === ${JSON.stringify(copy.reload)} &&
+              `document.querySelector('#reload').title === ${JSON.stringify(railCopy.reload)} &&
                document.querySelector('#reload').getAttribute('aria-busy') === 'false'`,
             ),
           `${tab} initial navigation settled after preparation`,
         )
+        const primary = fixture.shell.primary
+        await loaded(primary)
+        const hiddenNavigation = new Promise<void>((resolve) => primary.once("did-navigate-in-page", () => resolve()))
+        // Chromium skips history entries created without user activation when navigating back.
+        await primary.executeJavaScript("history.pushState(null, '', '#rail-hidden')", true)
+        await hiddenNavigation
+        assert(primary.navigationHistory.canGoBack(), "the hidden page has a back entry")
+
+        await select("opencode")
+        await until(
+          () =>
+            fixture.bar.executeJavaScript(
+              "document.querySelector('#tabs [aria-current=page]')?.title === 'OpenCode' && !document.querySelector('#back').disabled",
+            ),
+          "selection reads the previously hidden page's current history",
+        )
         const messages: RailMessage[] = await fixture.bar.executeJavaScript(
           "window.stopRailMessages(); window.railMessages",
         )
+        const whileActive = messages.slice(0, -1)
         assert(
-          messages.some(
-            (message) =>
-              message.type === "tabs" && message.state.active === tab && message.state.navigation.load === "ready",
-          ),
+          whileActive.some((message) => message.type === "navigation" && message.state.navigation.load === "ready"),
           `rail subscriber receives ${tab} navigation completion`,
         )
         assert(
-          messages.every((message) => message.type === "tabs" && !("presentation" in message.state)),
-          `${tab} navigation sends only tab state`,
+          whileActive.every(
+            (message) => message.type === "navigation" && message.state.active === tab && !("tabs" in message.state),
+          ),
+          `${tab} navigation sends only active navigation state`,
         )
 
-        await select("opencode")
         await select(tab)
         const retiring = await closed.started.promise
         if (tab === "site") assert.equal(cookieReads, 3, "last owner closing releases the cookie restore")
@@ -1005,7 +1022,9 @@ async function main() {
     await until(
       async () =>
         (await hasRailPresentation()) &&
-        (await first.bar.executeJavaScript("document.querySelector('#tabs [aria-current=page]')?.title === 'OpenCode'")),
+        (await first.bar.executeJavaScript(
+          "document.querySelector('#tabs [aria-current=page]')?.title === 'OpenCode'",
+        )),
       "reloaded rail receives tabs and current presentation",
     )
     await setRailPresentation({ mode: "light", locale: "en", direction: "ltr", variables: {}, stylesheets: [] })
