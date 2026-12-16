@@ -1,6 +1,6 @@
 # Desktop Tab
 
-The optional SigmaAgents desktop shell for hosts implementing desktop extension API 1, including the `plugins` and `createPanel` hooks. This version requires a coordinated current desktop host. This is a separate Git repository checked out beside `packages/desktop`, like `packages/7777`. It is an Electron desktop extension, not a server/tool plugin.
+The optional SigmaAgents desktop shell for hosts implementing desktop extension API 1, including the `plugins` and `createPanel` hooks. This version requires a coordinated current desktop host. This is a separate Git repository checked out beside `packages/desktop-electron`, like `packages/7777`. It is an Electron desktop extension, not a server/tool plugin.
 
 ## Ownership
 
@@ -70,13 +70,13 @@ bun test
 bun run test:electron
 ```
 
-`bun dev` starts the existing desktop development workflow with this extension selected. It accepts the desktop script's server options. `bun run build:extension` delegates to desktop's normal prebuild/build with the extension selected. The manifest's `rendererConfig` adds the agent source entries to the desktop renderer build, including when invoked directly from `packages/desktop`. Desktop, 7777, PLM Meeting, and Nexus UI compile together and share dependency chunks and assets. Cybros BI reuses the 7777 entry. The Electron packager includes the assets and preloads from desktop's `out` directory.
+`bun dev` starts the existing desktop development workflow with this extension selected. It accepts the desktop script's server options. `bun run build:extension` delegates to desktop's normal prebuild/build with the extension selected. The manifest's `rendererConfig` adds the agent source entries to the desktop renderer build, including when invoked directly from `packages/desktop-electron`. Desktop, 7777, PLM Meeting, and Nexus UI compile together and share dependency chunks and assets. Cybros BI reuses the 7777 entry. The Electron packager includes the assets and preloads from desktop's `out` directory.
 
 The host's normal `build` selects an adjacent `desktop-tab` checkout automatically, so a root `bun turbo build`
 produces the extension-enabled desktop with one desktop build. The explicit `build:extension` wrapper remains
 uncached because its artifacts live in the sibling desktop package.
 
-To start development directly from `packages/desktop`:
+To start development directly from `packages/desktop-electron`:
 
 ```sh
 OPENCODE_DESKTOP_EXTENSION=../desktop-tab bun run dev
@@ -84,26 +84,26 @@ OPENCODE_DESKTOP_EXTENSION=../desktop-tab bun run dev
 
 The host's `dev` command rebuilds from source and defaults to the base desktop when the extension is not selected. A previous extension-enabled build does not change that default. An environment variable prefixed to one command applies only to that command; use the prefix again for each host command, or use this package's `dev` and `build:extension` scripts to select the extension automatically.
 
-To build and package for macOS from `packages/desktop`:
+To build and package for macOS from `packages/desktop-electron`:
 
 ```sh
 OPENCODE_DESKTOP_EXTENSION=../desktop-tab bun run build
-OPENCODE_DESKTOP_EXTENSION=../desktop-tab bun run package:mac
+OPENCODE_DESKTOP_EXTENSION=../desktop-tab bun run pack
 ```
 
-After `bun run build:extension` from this package, you can go directly to the host packaging command above. Keep the same prefix with `package`, `package:win`, or `package:linux`. Packaging consumes desktop's current `out` directory without rebuilding it; setting the variable only at packaging time cannot add the extension to a base desktop build.
+After `bun run build:extension` from this package, you can go directly to the host packaging command above. Use `bun run pack` with the same extension selection and `OPENCODE_TARGET` as the build. Packaging consumes desktop's current `out` directory without rebuilding it; setting the variable only at packaging time cannot add the extension to a base desktop build.
 
 If `OPENCODE_DESKTOP_EXTENSION` is already exported to this checkout's absolute path, no per-command prefix or
-separate agent build is needed. From `packages/desktop`, the Windows x64 release commands remain:
+separate agent build is needed. From `packages/desktop-electron`, the Windows x64 release commands remain:
 
 ```sh
-RUST_TARGET=x86_64-pc-windows-msvc bun run build && \
-RUST_TARGET=x86_64-pc-windows-msvc bun run package:win -- --x64 --publish never
+OPENCODE_TARGET=windows-x64 bun run build && \
+OPENCODE_TARGET=windows-x64 bun run pack
 ```
 
 For an already prepared sidecar, use `OPENCODE_DESKTOP_EXTENSION=../desktop-tab bunx --no-install electron-vite build` to rebuild Electron and all renderer assets. To build the base desktop, use `OPENCODE_DESKTOP_EXTENSION=none bun run build` from desktop. Set the extension environment variable in your distribution CI for the host build and packaging commands when selecting a different extension.
 
-`desktop-extension.json` declares the main, preload, renderer, and asset entry points. The optional `rendererConfig` names a Vite config merged into the host renderer config. This extension's `renderer.vite.ts` adds `sigma-agents/7777.html` and `sigma-agents/plm-meeting.html`, preserves each checkout's `@/` imports and theme preload, and emits all JavaScript, CSS, fonts, workers, and WASM under the host's common `assets/` directory. The host supplies the common public fonts and favicons. This requires a host that supports `rendererConfig`; runtime extension API 1 is unchanged. The host still supports `builds` and prebuilt `assets` for other extensions. Development preparation builds the combined renderer once so local tabs can load bundled HTML without separate dev servers. `ELECTRON_7777_RENDERER_URL` selects the 7777 development server for both 7777 and Cybros BI.
+`desktop-extension.json` declares the main, preload, renderer, and asset entry points. The optional `rendererConfig` names a Vite config merged into the host renderer config. This extension's `renderer.vite.ts` adds `desktop-tab/tabbar.html`, `sigma-agents/7777.html`, `sigma-agents/plm-meeting.html`, and `sigma-agents/nexus-ui.html`, preserves each checkout's `@/` imports and theme preload, and emits all JavaScript, CSS, fonts, workers, and WASM under the host's common `assets/` directory. The host supplies the common public fonts and favicons. This requires a host that supports `rendererConfig`; runtime extension API 1 is unchanged. The host still supports `builds` and prebuilt `assets` for other extensions. Development preparation builds the combined renderer once so local tabs can load bundled HTML without separate dev servers. `ELECTRON_7777_RENDERER_URL` selects the 7777 development server for both 7777 and Cybros BI.
 
 ## Configuring web and local agents
 
@@ -187,7 +187,7 @@ session/draft keys are still supplied separately for each tab.
 ## Adding another Sigma agent
 
 If the new agent can reuse an existing UI, add a `desktopTabs` entry in
-`packages/desktop/resources/thape-config/sigmaagents.jsonc` that loads `sigma-agents/7777.html` (or the meeting UI).
+`packages/desktop-electron/resources/thape-config/sigmaagents.jsonc` that loads `sigma-agents/7777.html` (or the meeting UI).
 Give it a unique `id`, `localAgent`, and all three `storageKeys`; add its server profile under `thape-config/agents/`.
 No renderer checkout, shared build entry, or extra asset copy is needed for this case.
 
@@ -217,7 +217,7 @@ For an agent with a different UI branch:
 6. Release the renderer branches, desktop-tab manifest, desktop changes, and updated `thape-config` together.
    Ensure build machines have every listed checkout before running the normal desktop build and packaging commands.
 
-`bun run build` from `packages/desktop` compiles the shared renderer graph whenever this extension is selected.
+`bun run build` from `packages/desktop-electron` compiles the shared renderer graph whenever this extension is selected.
 The sibling checkouts' `build:shared` scripts remain available for agent-only iteration, but their `dist-shared`
 output is no longer packaged by this extension.
 
@@ -235,7 +235,7 @@ Cookie snapshots migrate from the previous encrypted electron-store file and all
 
 ## Repository and release workflow
 
-This checkout is ignored by the parent repository. Configure its Git remote when the new repository is created; no remote URL is assumed. Commit and release extension changes here. Commit host API changes and its workspace lockfile in OpenCode. Keep API 1 backward compatible or introduce a new version deliberately. The host rejects unsupported runtime and manifest versions before loading windows.
+OpenCode tracks this checkout as a submodule. Commit extension changes here, then update the submodule pointer in OpenCode. Publish the extension commit before publishing the parent pointer. Commit host API changes and its workspace lockfile in OpenCode. Keep API 1 backward compatible or introduce a new version deliberately. The host rejects unsupported runtime and manifest versions before loading windows.
 
 Tests cover configuration, view lifetimes, site policy, SSO behavior, and actual sandboxed Electron IPC with temporary profiles and local fixture sites. The Electron smoke test never uses the installed desktop profile or the live background service. Its rejected-sender and rejected-origin log messages are expected assertions. Live THAPE account authentication and Windows/Linux native window behavior still need release QA.
 

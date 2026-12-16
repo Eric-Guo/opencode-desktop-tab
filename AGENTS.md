@@ -2,7 +2,7 @@
 
 ## Repository and scope
 
-- This is the separate `@opencode/desktop-tab` Git repository, normally checked out beside `packages/desktop` and `packages/7777`. The parent OpenCode repository ignores this directory. Check Git status in each repository you change; parent diffs do not include extension changes.
+- This is the separate `@opencode/desktop-tab` Git repository, normally checked out beside `packages/desktop-electron` and `packages/7777`. The parent OpenCode repository tracks this checkout as a submodule. Check Git status in both repositories and commit extension changes here before updating the parent pointer.
 - This package is a build-time Electron desktop extension. Do not implement it as a server/tool plugin or introduce a runtime plugin marketplace.
 - Read `README.md`, `desktop-extension.json`, and the host's public `@opencode/desktop/extension` contract before changing integration behavior.
 - Keep extension implementation here. Host API changes belong in the OpenCode repository; 7777 renderer changes belong in its own repository. Do not edit another checkout's generated output.
@@ -62,7 +62,7 @@
 - Run tests and typechecks from package directories, never from the OpenCode repository root. Use `bun typecheck`, not `tsc` directly.
 - Run `bun test` for configuration, controller, navigation-policy, and SSO changes. Test the actual implementation; avoid global mocks and duplicated implementation logic in tests.
 - Run `bun run test:electron` for view, preload, IPC, layout, or disposal changes. It uses temporary profiles and local fixture pages; do not substitute the installed desktop profile or live background service. Rejected-sender and rejected-origin logs are expected assertions in this test.
-- When changing the host contract or build integration, run the host typecheck and verify both extension-enabled and base desktop builds. From `packages/desktop`, use `OPENCODE_DESKTOP_EXTENSION=../desktop-tab bunx --no-install electron-vite build` and `OPENCODE_DESKTOP_EXTENSION=none bunx --no-install electron-vite build` when sidecar and renderer assets are already prepared.
+- When changing the host contract or build integration, run the host typecheck and verify both extension-enabled and base desktop builds. From `packages/desktop-electron`, use `OPENCODE_DESKTOP_EXTENSION=../desktop-tab bunx --no-install electron-vite build` and `OPENCODE_DESKTOP_EXTENSION=none bunx --no-install electron-vite build` when sidecar and renderer assets are already prepared.
 - `bun dev` starts the extension-enabled development workflow. `bun run build:extension` selects this extension and delegates to the host's normal prebuild/build. The host's normal `build` selects an adjacent `desktop-tab` checkout automatically so a root Turbo build compiles desktop only once. The manifest's `rendererConfig` compiles the agent entries with the desktop renderer into one dependency graph. Do not separately build or copy `dist-shared` in the wrapper. Development preparation builds the combined renderer for local tabs without dev servers.
 - For another Sigma agent, follow the README's `Adding another Sigma agent` section. Reuse an existing HTML entry for configuration-only agents; add a UI checkout to the shared builder's renderer list when needed, keeping one common `assets/` output.
 - Add focused regression coverage for changed behavior. Documentation-only changes do not require runtime tests.
