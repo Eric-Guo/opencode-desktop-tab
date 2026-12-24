@@ -30,11 +30,13 @@ function createExtension() {
   let tabs: ReturnType<typeof loadDesktopTabs> = []
   let configDirectory: string | undefined
 
+  let account: Parameters<NonNullable<DesktopExtension["initialize"]>>[0]
   const native = createNativeIpc({
-    ssoBearerKey: () => process.env.THAPE_SSO_BEARER_API_KEY,
+    ssoBearerKey: () => account ? undefined : process.env.THAPE_SSO_BEARER_API_KEY,
     accountUser,
     siteUser: currentUser,
     async signIn(credentials) {
+      if (account) throw new Error("Use the managed desktop account dialog")
       process.env.THAPE_SSO_BEARER_API_KEY = await signInToThapeSso(app.getPath("userData"), credentials, (url, init) =>
         net.fetch(url, init),
       )
@@ -47,8 +49,10 @@ function createExtension() {
     environment(host) {
       configDirectory = configureEnvironment(host.resourcesPath, app.isPackaged, process.env)
     },
-    async initialize() {
+    async initialize(managed) {
       tabs = loadDesktopTabs(configDirectory)
+      account = managed
+      if (account) return
       const key = await loadSsoBearerApiKey(app.getPath("userData"), process.env.THAPE_SSO_BEARER_API_KEY)
       if (key) process.env.THAPE_SSO_BEARER_API_KEY = key
     },
@@ -233,7 +237,7 @@ function createExtension() {
             label: tab.label,
             skipDisplay: tab.skipDisplay || (tab.type === "local" && tab.localNexus === true && !paired),
           })),
-          ssoConfigured: Boolean(process.env.THAPE_SSO_BEARER_API_KEY?.trim()),
+          ssoConfigured: !!account || Boolean(process.env.THAPE_SSO_BEARER_API_KEY?.trim()),
         },
       } satisfies RailMessage)
     }
@@ -313,10 +317,11 @@ function createExtension() {
   }
 
   function accountUser() {
-    return process.env.THAPE_SSO_BEARER_API_KEY ? currentUser() : null
+    return account || process.env.THAPE_SSO_BEARER_API_KEY ? currentUser() : null
   }
 
   function currentUser() {
+    if (account) return Promise.resolve(account())
     return getCybrosCurrentUser(
       app.getPath("userData"),
       process.env.THAPE_SSO_BEARER_API_KEY,
