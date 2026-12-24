@@ -288,7 +288,6 @@ const discover = Effect.fn("DesktopTab.discoverBrowser")(function* (
   connection: DesktopExtensionServices["connection"],
 ) {
   const service = yield* Effect.promise(connection)
-  if (!service.password) return yield* Effect.fail(new Error("The local OpenCode service is unavailable."))
 
   const endpoint: ServerEndpoint = {
     id: "sidecar",

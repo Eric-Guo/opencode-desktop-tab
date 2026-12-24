@@ -16,7 +16,7 @@ export function setup(ctx: MainContext, host: DesktopExtensionServices, paired: 
   const proxy = Semaphore.makeUnsafe(1)
   const endpoint = Effect.fn("DesktopTab.endpoint")(function* () {
     const current = ctx.serverEndpoints.get("sidecar")
-    if (current) return current
+    if (current?.headers.authorization) return current
     const connection = yield* Effect.promise(() => host.connection())
     return serviceEndpoint(connection)
   })
